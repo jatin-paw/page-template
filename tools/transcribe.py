@@ -24,13 +24,20 @@ def duration(path):
     return float(r.stdout.strip())
 
 
+def load_audio(path):
+    """16 kHz mono float samples via ffmpeg (avoids faster-whisper's own decoder, whose PyAV version can mismatch)."""
+    import numpy as np
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', '16000', '-'], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype=np.float32)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('audio'); ap.add_argument('--lang', default='auto', choices=['auto', 'hi', 'gu', 'en']); ap.add_argument('--model', default='large-v3'); ap.add_argument('--out', default='out')
     a = ap.parse_args()
     from faster_whisper import WhisperModel          # imported here so the pure part above can be tested without it
     model = WhisperModel(a.model, device='cpu', compute_type='int8')
-    segs, info = model.transcribe(a.audio, language=None if a.lang == 'auto' else a.lang, vad_filter=True, beam_size=5, condition_on_previous_text=False)
+    segs, info = model.transcribe(load_audio(a.audio), language=None if a.lang == 'auto' else a.lang, vad_filter=True, beam_size=5, condition_on_previous_text=False)
     segments = [(s.start, s.end, s.text) for s in segs]
     name = os.path.splitext(os.path.basename(a.audio))[0]
     m = to_manifest(segments, duration(a.audio), name, info.language, a.model)
