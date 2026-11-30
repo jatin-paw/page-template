@@ -13,6 +13,7 @@ Local try-out without PAW:  python tools/clip.py --source clip.mp4 --local out_c
 import argparse, json, os, re, shutil, subprocess, sys, urllib.request, urllib.error
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import subs
+from pawlib import progress
 
 W = os.environ.get('JOB_DIR', 'job')
 REPO, FILE = os.environ.get('DRAFT_MODEL_REPO', 'Qwen/Qwen3-8B-GGUF'), os.environ.get('DRAFT_MODEL_FILE', 'Qwen3-8B-Q4_K_M.gguf')
@@ -156,17 +157,18 @@ def main():
             title = job.get('title') or 'clip'
             cfg = dict(count=o.get('clipCount', 5), mn=o.get('clipMin', 20), mx=o.get('clipMax', 45), style=o.get('subtitles', 'classic'), srt=bool(o.get('srt')), lang=job.get('language') or 'auto')
             src = f'{W}/source.mp4'; dur = download(job['ref_video_url'], src)
-        print(f"Video: {dur:.0f}s. Cutting {cfg['count']} clips of {cfg['mn']}-{cfg['mx']}s.", flush=True)
+        P = (lambda m: progress(a.paw, a.job, a.token, m)) if not a.local else (lambda m: print(m, flush=True))
+        P(f"Video downloaded: {dur:.0f}s. Cutting {cfg['count']} clips of {cfg['mn']}-{cfg['mx']}s")
         if a.lines_json: lines, lang = [tuple(x) for x in json.load(open(a.lines_json, encoding='utf-8'))], cfg['lang']
         else: lines, lang = transcribe(src, cfg['lang'], a.whisper)
-        print(f'Speech: {len(lines)} lines ({lang}).', flush=True)
+        P(f'Speech read: {len(lines)} lines ({lang})')
         if not lines: raise RuntimeError('No speech was found in the video, so there is nothing to build clips around.')
         cands = candidates(lines, shot_changes(src), dur, cfg['mn'], cfg['mx'])
         if not cands: raise RuntimeError(f"No part of the video fits clips of {cfg['mn']}-{cfg['mx']} seconds that start and end on a sentence.")
         picks = None
         if not a.no_llm:
-            try: picks = ask_model(cands, cfg['count'], lang); print('Qwen chose the clips.', flush=True)
-            except Exception as e: print(f'Model not used ({str(e)[:120]}); picking by score.', flush=True)
+            try: picks = ask_model(cands, cfg['count'], lang); P('Qwen chose the clips')
+            except Exception as e: P(f'Model not used ({str(e)[:100]}); picking by score')
         chosen = choose(cands, cfg['count'], picks)
         for n, c in enumerate(chosen, 1):
             name = f"{n:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['title'] or title)[:40].strip('_') or 'clip'}"
@@ -175,7 +177,7 @@ def main():
             files.append((out, name + '.mp4', 'video/mp4'))
             if cfg['srt']:
                 sp = out[:-4] + '.srt'; open(sp, 'w', encoding='utf-8').write(subs.srt(subs.clip_lines(lines, c['start'], c['end']))); files.append((sp, name + '.srt', 'application/x-subrip'))
-            print(f"Clip {n}: {c['start']:.1f}-{c['end']:.1f}s  {(c['hook'] or c['text'])[:60]}", flush=True)
+            P(f"Clip {n} of {len(chosen)} made ({c['start']:.0f}-{c['end']:.0f}s)")
         if a.local: print('Done (local).'); return
         sent = []
         for path, name, mime in files:

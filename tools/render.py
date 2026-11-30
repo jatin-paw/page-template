@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Make the video: reference images moving gently (slow zoom), the voice underneath, captions on every sentence.
-Nothing is invented: only the images the team supplied are shown, in order.
+"""Make the video: pictures and clips the team supplied, scene by scene, the voice underneath, a caption on every sentence.
+Nothing is invented: only what the team supplied is shown. A scene is a picture (moving gently), a piece of a clip (cut, faster or slower), or a card.
 
-  python tools/render.py --voice out/x.wav --manifest out/x.json --images refs/ --out out/x.mp4 [--size 1080x1920]
-Needs ffmpeg and the DejaVu fonts (both on GitHub's ubuntu runners). Standard library only."""
-import argparse, glob, json, os, subprocess, tempfile
+  python tools/render.py --voice out/x.wav --scenes build.json --out out/x.mp4 [--size 1080x1920]        (scenes: see scenes.build_list)
+  python tools/render.py --voice out/x.wav --manifest out/x.json --images refs/ --out out/x.mp4          (pictures only, shown in order)
+Needs ffmpeg, Pillow and the Noto/DejaVu fonts (all on GitHub's ubuntu runners once the workflow's install step has run)."""
+import argparse, glob, json, os, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scenes as sc
 
 FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
 # Gujarati and Devanagari (Hindi) need fonts that have those letters; the workflow installs fonts-noto-core.
@@ -121,14 +125,51 @@ def run(cmd):
         raise SystemExit('ffmpeg failed:\n' + r.stderr[-1500:])
 
 
-def clip(image, text, seconds, w, h, zoom_in, tmp, i, brand, st):
-    """One picture moving gently, with the caption panel (unless this is a card), the logo, and the episode badge."""
+def zoom_expr(zoom, frames):
+    """A slow push-in or pull-out of 12 percent over the scene, or none."""
+    if zoom == 'in':  return f"min(1.0+0.12*on/{frames},1.12)"
+    if zoom == 'out': return f"max(1.12-0.12*on/{frames},1.0)"
+    return '1.0'
+
+
+def cut_short_footage(src, seconds, w, h, tmp, i):
+    """Footage shorter than its scene is cut at the trim point at the right speed, then looped FROM THAT POINT. (ffmpeg's own loop goes back to the start of the
+    file, which would show the part the team trimmed away.) Returns the path of the cut piece."""
+    seg = os.path.join(tmp, f'seg{i}.mp4')
+    avail = max(0.2, (src.get('duration') or 0) - src['start'])
+    run(['ffmpeg', '-y', '-ss', f"{src['start']:.3f}", '-t', f'{avail:.3f}', '-i', src['path'], '-an', '-vf',
+         f"setpts=PTS/{src['speed']:.4f},fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1", '-c:v', 'libx264', '-crf', '16', '-preset', 'veryfast', seg])
+    return seg
+
+
+def base_chain(src, seconds, w, h, tmp, i, frames):
+    """(ffmpeg input options, the start of the filter chain up to the picture that the panel, caption, logo and badge are laid on)."""
+    z = zoom_expr(src.get('zoom'), frames)
+    if src['type'] != 'video':
+        big = f'{w * 2}:{h * 2}'
+        return ['-loop', '1', '-i', src['path']], f"[0:v]scale={big}:force_original_aspect_ratio=increase,crop={big},zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS}"
+    speed = src.get('speed', 1.0)
+    need = seconds * speed                                  # seconds of the clip this scene uses
+    dur = src.get('duration')
+    if dur and need > (dur - src['start']) + 0.05:          # the clip runs out inside the scene: loop it from the trim point
+        seg = cut_short_footage(src, seconds, w, h, tmp, i)
+        inputs, pre = ['-stream_loop', '-1', '-i', seg], 'null'
+    else:
+        inputs = ['-ss', f"{src['start']:.3f}", '-i', src['path']]
+        pre = f"setpts=PTS/{speed:.4f},fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+    if src.get('zoom') in ('in', 'out'):                    # a gentle push on footage too: scale up first so the move stays smooth
+        big = f'{w * 3 // 2 // 2 * 2}:{h * 3 // 2 // 2 * 2}'
+        pre += f",scale={big}:force_original_aspect_ratio=increase,crop={big},zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps={FPS}"
+    return inputs, f'[0:v]{pre}'
+
+
+def clip(src, text, seconds, w, h, tmp, i, st):
+    """One scene: the picture or footage underneath, then (unless it is a card) the caption panel and caption, the logo and the episode badge.
+    src = {type: image|video, path, zoom: in|out|none, start, speed, duration}"""
     frames = max(1, round(seconds * FPS))
     accent, panel = (st.get('accent') or 'C81E3C').lstrip('#').upper(), (st.get('panel') or '000000').lstrip('#').upper()
-    z = f"min(1.0+0.12*on/{frames},1.12)" if zoom_in else f"max(1.12-0.12*on/{frames},1.0)"
-    big = f'{w * 2}:{h * 2}'
-    chain = f"[0:v]scale={big}:force_original_aspect_ratio=increase,crop={big},zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS}"
-    inputs, cur, k = ['-loop', '1', '-i', image], 'bg', 1
+    inputs, chain = base_chain(src, seconds, w, h, tmp, i, frames)
+    cur, k = 'bg', 1
     panel_h = 0
     if text:
         cap = os.path.join(tmp, f'cap{i}.png'); panel_h = caption_png(text, w, h, cap, st)
@@ -148,41 +189,51 @@ def clip(image, text, seconds, w, h, zoom_in, tmp, i, brand, st):
     return out
 
 
+def scenes_from_pictures(m, cards, images):
+    """The older way in: the voice manifest and a folder of pictures -> scenes with the pictures shown in order."""
+    pool = [{'id': f'm{n}', 'name': os.path.basename(p), 'type': 'image', 'path': p, 'duration': None} for n, p in enumerate(images, 1)]
+    scenes = sc.auto_assign(sc.scene_list(m, cards), pool)
+    return sc.build_list(scenes, {p['id']: p for p in pool}, cards)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--voice', required=True); ap.add_argument('--manifest', required=True); ap.add_argument('--images', required=True)
-    ap.add_argument('--out', required=True); ap.add_argument('--size', default='1080x1920'); ap.add_argument('--brand', default='')
+    ap.add_argument('--voice', required=True); ap.add_argument('--out', required=True)
+    ap.add_argument('--scenes', default='', help='JSON file from scenes.build_list: [{type: image|video|card, ...}]')
+    ap.add_argument('--manifest', default=''); ap.add_argument('--images', default='')
+    ap.add_argument('--size', default='1080x1920'); ap.add_argument('--brand', default='')
     ap.add_argument('--accent', default=''); ap.add_argument('--panel', default=''); ap.add_argument('--text', default=''); ap.add_argument('--logo', default='')
     ap.add_argument('--highlight', default=''); ap.add_argument('--card', default=''); ap.add_argument('--card-text', default=''); ap.add_argument('--cap-size', default='medium')
     ap.add_argument('--captions', default='bar', help='bar (default) or off'); ap.add_argument('--badge', default=''); ap.add_argument('--cards', default='', help='JSON file: {"intro": "...", "outro": "..."} (the text of the cards)')
+    ap.add_argument('--ass', default='', help='burn these subtitles (an .ass file) into the finished video'); ap.add_argument('--fontsdir', default=os.environ.get('FONTS_DIR') or os.environ.get('FONT_DIR') or '')
     a = ap.parse_args()
     w, h = (int(x) for x in a.size.split('x'))
-    m = json.load(open(a.manifest))
-    cards = json.load(open(a.cards, encoding='utf-8')) if a.cards else {}
     st = {'accent': a.accent, 'panel': a.panel, 'text': a.text, 'logo': a.logo or None, 'highlight': a.highlight, 'card': a.card, 'card_text': a.card_text, 'cap_size': a.cap_size, 'badge': a.badge}
-    imgs = sorted(f for ext in ('jpg', 'jpeg', 'png', 'webp') for f in glob.glob(os.path.join(a.images, f'*.{ext}')))
-    if not imgs:
-        raise SystemExit('No reference images found in ' + a.images)
-    sents = m['sentences']
-    # The seconds each sentence is on screen (the first also carries the lead-in, the last the tail). Consecutive intro or follow-card sentences become ONE card.
-    durs = [s['seconds'] + s['pause'] + (m.get('lead', 0) if i == 0 else 0) + (m.get('tail', 0) if i == len(sents) - 1 else 0) for i, s in enumerate(sents)]
-    groups = []
-    for i, s in enumerate(sents):
-        kind = s.get('kind') if s.get('kind') in ('intro', 'outro') and cards.get(s.get('kind')) else 'story'
-        if groups and groups[-1]['kind'] == kind and kind != 'story': groups[-1]['sec'] += durs[i]
-        else: groups.append({'kind': kind, 'text': s['text'], 'sec': durs[i]})
+    if a.scenes:
+        scenes = json.load(open(a.scenes, encoding='utf-8'))
+    else:
+        if not a.manifest or not a.images:
+            raise SystemExit('Give either --scenes, or --manifest with --images.')
+        imgs = sorted(f for ext in ('jpg', 'jpeg', 'png', 'webp') for f in glob.glob(os.path.join(a.images, f'*.{ext}')))
+        if not imgs:
+            raise SystemExit('No reference images found in ' + a.images)
+        scenes = scenes_from_pictures(json.load(open(a.manifest)), json.load(open(a.cards, encoding='utf-8')) if a.cards else {}, imgs)
     with tempfile.TemporaryDirectory() as tmp:
-        clips, n_story = [], sum(1 for g in groups if g['kind'] == 'story'); si = 0
-        for gi, g in enumerate(groups):
-            if g['kind'] == 'story':
-                img = imgs[si * len(imgs) // max(1, n_story)]; si += 1
-                clips.append(clip(img, '' if a.captions == 'off' else g['text'], g['sec'], w, h, gi % 2 == 0, tmp, gi, a.brand if not a.logo else '', st))
+        clips = []
+        for i, s in enumerate(scenes):
+            if s['type'] == 'card':
+                cp = os.path.join(tmp, f'card{i}.png'); card_png(s['text'], w, h, cp, st)
+                clips.append(clip({'type': 'image', 'path': cp, 'zoom': 'in' if s.get('kind') != 'outro' else 'out'}, '', s['seconds'], w, h, tmp, i, {**st, 'nologo': True}))
             else:
-                cp = os.path.join(tmp, f'card{gi}.png'); card_png(cards[g['kind']], w, h, cp, st)
-                clips.append(clip(cp, '', g['sec'], w, h, gi % 2 == 1, tmp, gi, '', {**st, 'nologo': True}))
+                clips.append(clip(s, '' if a.captions == 'off' else s['text'], s['seconds'], w, h, tmp, i, st))
         lst = os.path.join(tmp, 'list.txt'); open(lst, 'w').write(''.join(f"file '{c}'\n" for c in clips))
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-        run(['ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', lst, '-i', a.voice, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', a.out])
+        final = ['ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', lst, '-i', a.voice, '-map', '0:v', '-map', '1:a']
+        if a.ass:      # classic subtitles: burned in by libass, which shapes Gujarati and Hindi correctly
+            final += ['-vf', f"subtitles={a.ass}" + (f":fontsdir={a.fontsdir}" if a.fontsdir else ''), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20']
+        else:
+            final += ['-c:v', 'copy']
+        run(final + ['-c:a', 'aac', '-b:a', '192k', '-shortest', a.out])
     print('video ->', a.out)
 
 

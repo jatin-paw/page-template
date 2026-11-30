@@ -6,6 +6,8 @@ PAW gives the run a prompt (the topic, the team's notes, the closest old scripts
   python tools/draft.py --selftest prompt.json --out draft.txt        (try the model on a prompt file)
 """
 import argparse, json, os, sys, urllib.request, urllib.error
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pawlib import progress
 
 REPO, FILE = os.environ.get('DRAFT_MODEL_REPO', 'Qwen/Qwen3-8B-GGUF'), os.environ.get('DRAFT_MODEL_FILE', 'Qwen3-8B-Q4_K_M.gguf')
 
@@ -88,7 +90,7 @@ def main():
     try:
         c = post(a.paw, '/api/labs/runner/claim', {'job_id': a.job, 'token': a.token})
         if c.get('mode') != 'draft': raise RuntimeError('This job is not waiting for a draft.')
-        print(f"Prompt received ({c.get('examples_used', 0)} old scripts used). Writing…", flush=True)
+        progress(a.paw, a.job, a.token, f"Prompt received ({c.get('examples_used', 0)} old scripts used). Writing the draft")
         text = finish(c, write(assemble(c)))
         post(a.paw, '/api/labs/runner/draft', {'job_id': a.job, 'token': a.token, 'ok': True, 'script': text})
         print('Draft sent.')

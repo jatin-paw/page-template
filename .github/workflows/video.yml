@@ -8,6 +8,7 @@ on:
       job_id: { description: 'PAW job id', required: true }
       token: { description: 'One-time token from PAW', required: true }
       paw_url: { description: 'PAW address', required: true }
+      mode: { description: 'plan = make the plan for the team to check; build = make the video', required: false, default: 'build' }
 permissions:
   contents: read
 concurrency: video-job
@@ -32,4 +33,5 @@ jobs:
           JOB_ID: ${{ github.event.inputs.job_id }}
           JOB_TOKEN: ${{ github.event.inputs.token }}
           PAW_URL: ${{ github.event.inputs.paw_url }}
-        run: python3 tools/job.py --job "$JOB_ID" --token "$JOB_TOKEN" --paw "$PAW_URL"
+          MODE: ${{ github.event.inputs.mode }}
+        run: python3 tools/job.py --job "$JOB_ID" --token "$JOB_TOKEN" --paw "$PAW_URL" --mode "${MODE:-build}"
