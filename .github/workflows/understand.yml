@@ -1,0 +1,55 @@
+# Can ComfyUI understand a video? Frames of video-ref/<name>.mp4 are described by Florence-2 (a vision model) running inside ComfyUI on the free CPU runner.
+# Result: out/understand-<name>.txt and .json. (Public repo: only use clips you are happy to publish.)
+name: Understand a video (ComfyUI)
+on:
+  push:
+    paths: ['video-ref/*.mp4']
+  workflow_dispatch:
+    inputs:
+      video: { description: 'File name inside video-ref/ (with .mp4)', required: true }
+permissions:
+  contents: write
+concurrency: comfy-understand
+jobs:
+  understand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Pick the videos
+        id: pick
+        env: { IN_VIDEO: '${{ github.event.inputs.video }}' }
+        run: |
+          if [ -n "$IN_VIDEO" ]; then echo "list=video-ref/${IN_VIDEO//[^A-Za-z0-9_.-]/}" >> "$GITHUB_OUTPUT"
+          else echo "list=$(git show --no-renames --name-only --diff-filter=AM --format= HEAD -- 'video-ref/*.mp4' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"; fi
+      - name: Install ComfyUI (CPU) and the Florence-2 node
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -r ComfyUI/requirements.txt
+          git clone --depth 1 https://github.com/kijai/ComfyUI-Florence2.git ComfyUI/custom_nodes/ComfyUI-Florence2
+          pip install -q -r ComfyUI/custom_nodes/ComfyUI-Florence2/requirements.txt
+      - name: Remember the vision model between runs
+        uses: actions/cache@v4
+        with: { path: ComfyUI/models/LLM, key: florence2-base-v1 }
+      - name: Start ComfyUI
+        run: |
+          cd ComfyUI && nohup python main.py --cpu --listen 127.0.0.1 > ../comfy.log 2>&1 &
+          for i in $(seq 1 90); do curl -fs http://127.0.0.1:8188/system_stats >/dev/null && break; sleep 3; done
+          curl -fs http://127.0.0.1:8188/object_info/Florence2Run | head -c 300; echo
+      - name: Describe the frames
+        run: |
+          mkdir -p out; set -o pipefail
+          for f in ${{ steps.pick.outputs.list }}; do python3 tools/understand.py "$f" 2>&1 | tee -a out/understand-log.txt; done
+      - name: Log if it failed
+        if: always()
+        run: { tail -40 comfy.log > out/comfy-tail.txt; } 2>/dev/null || true
+      - name: Save the result
+        if: always()
+        run: |
+          git config user.name "comfy-runner"; git config user.email "comfy-runner@users.noreply.github.com"
+          git add out && { git diff --cached --quiet || { git commit -q -m "Video understanding: $(date -u +%F\ %H:%M)"; git pull -q --rebase origin "$GITHUB_REF_NAME"; git push; }; }
