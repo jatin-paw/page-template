@@ -25,7 +25,7 @@ jobs:
         env: { IN_AUDIO: '${{ github.event.inputs.audio }}' }
         run: |
           if [ -n "$IN_AUDIO" ]; then echo "list=audio/${IN_AUDIO//[^A-Za-z0-9_.-]/}" >> "$GITHUB_OUTPUT"
-          else echo "list=$(git show --name-only --diff-filter=AM --format= HEAD -- 'audio/*.mp3' 'audio/*.m4a' 'audio/*.wav' 'audio/*.ogg' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"; fi
+          else echo "list=$(git show --no-renames --name-only --diff-filter=AM --format= HEAD -- 'audio/*.mp3' 'audio/*.m4a' 'audio/*.wav' 'audio/*.ogg' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"; fi
       - name: Install Whisper, ffmpeg and Indic fonts
         run: |
           pip install -q faster-whisper
@@ -38,7 +38,8 @@ jobs:
           LANG_IN: ${{ github.event.inputs.language || 'auto' }}
           MODEL_IN: ${{ github.event.inputs.model || 'large-v3' }}
         run: |
-          for f in ${{ steps.pick.outputs.list }}; do python3 tools/transcribe.py "$f" --lang "$LANG_IN" --model "$MODEL_IN"; done
+          mkdir -p out; set -o pipefail
+          for f in ${{ steps.pick.outputs.list }}; do python3 tools/transcribe.py "$f" --lang "$LANG_IN" --model "$MODEL_IN" 2>&1 | tee -a out/whisper-log.txt; done
       - name: Make the video from the real recording (only if refs/ has pictures)
         run: |
           find refs -maxdepth 1 -type f \( -name '*.jpg' -o -name '*.jpeg' -o -name '*.png' -o -name '*.webp' \) | grep -q . || { echo "No pictures in refs/, transcript only."; exit 0; }
@@ -47,7 +48,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with: { name: transcript, path: out/ }
-      - name: Save in the repo
+      - name: Save in the repo (also keeps the log if Whisper failed)
+        if: always()
         run: |
           git config user.name "whisper-runner"; git config user.email "whisper-runner@users.noreply.github.com"
           git add out && { git diff --cached --quiet || { git commit -q -m "Transcript: $(date -u +%F\ %H:%M)"; git pull -q --rebase origin "$GITHUB_REF_NAME"; git push; }; }

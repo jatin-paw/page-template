@@ -35,7 +35,7 @@ def main():
     name = os.path.splitext(os.path.basename(a.audio))[0]
     m = to_manifest(segments, duration(a.audio), name, info.language, a.model)
     os.makedirs(a.out, exist_ok=True)
-    json.dump(m, open(os.path.join(a.out, name + '.json'), 'w'), indent=2, ensure_ascii=False)
+    json.dump(m, open(os.path.join(a.out, name + '.json'), 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
     open(os.path.join(a.out, name + '.txt'), 'w', encoding='utf-8').write('\n'.join(s['text'] for s in m['sentences']) + '\n')
     print(f"language {info.language} ({info.language_probability:.0%}), {len(m['sentences'])} lines, {m['seconds']}s")
     for s in m['sentences']:
