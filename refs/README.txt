@@ -1,1 +1,1 @@
-Put reference images (.jpg/.png/.webp) here to get a video as well as the voice.
+Put reference images here only when testing locally. Real jobs get their pictures from PAW.

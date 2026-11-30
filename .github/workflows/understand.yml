@@ -1,5 +1,6 @@
 # Can ComfyUI understand a video? Frames of video-ref/<name>.mp4 are described by Florence-2 (a vision model) running inside ComfyUI on the free CPU runner.
 # Result: out/understand-<name>.txt and .json. (Public repo: only use clips you are happy to publish.)
+# NOTE: results are no longer saved in this public repository; finished work goes to Google Drive through the PAW dashboard (Make a video from a PAW job).
 name: Understand a video (ComfyUI)
 on:
   push:
@@ -8,7 +9,7 @@ on:
     inputs:
       video: { description: 'File name inside video-ref/ (with .mp4)', required: true }
 permissions:
-  contents: write
+  contents: read
 concurrency: comfy-understand
 jobs:
   understand:
@@ -75,8 +76,3 @@ jobs:
       - name: Log if it failed
         if: always()
         run: tail -40 comfy.log > out/comfy-tail.txt 2>/dev/null || true
-      - name: Save the result
-        if: always()
-        run: |
-          git config user.name "comfy-runner"; git config user.email "comfy-runner@users.noreply.github.com"
-          git add out && { git diff --cached --quiet || { git commit -q -m "Video understanding: $(date -u +%F\ %H:%M)"; git pull -q --rebase origin "$GITHUB_REF_NAME"; git push; }; }

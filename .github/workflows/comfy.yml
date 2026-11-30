@@ -1,5 +1,6 @@
 # ComfyUI on a free GitHub runner (CPU only): one picture per prompt line, optionally saved into refs/ so the video step can use them.
 # Also the speed test: it prints seconds per step, which tells us whether AI video could ever fit.
+# NOTE: results are no longer saved in this public repository; finished work goes to Google Drive through the PAW dashboard (Make a video from a PAW job).
 name: Make pictures (ComfyUI)
 on:
   push:
@@ -11,7 +12,7 @@ on:
       steps: { description: 'Sampler steps (more = better, slower)', default: '15' }
       save_to_refs: { description: 'Save the pictures into refs/ (so the voice workflow builds a video from them)', type: boolean, default: true }
 permissions:
-  contents: write
+  contents: read
 jobs:
   pictures:
     runs-on: ubuntu-latest
@@ -47,11 +48,3 @@ jobs:
       - name: Log if it failed
         if: failure()
         run: tail -60 comfy.log
-      - uses: actions/upload-artifact@v4
-        with: { name: pictures, path: ComfyUI/output/ }
-      - name: Save into refs/
-        if: github.event_name == 'push' || github.event.inputs.save_to_refs == 'true'
-        run: |
-          cp ComfyUI/output/*.png refs/
-          git config user.name "comfy-runner"; git config user.email "comfy-runner@users.noreply.github.com"
-          git add refs && git commit -q -m "Pictures from ComfyUI" && git push

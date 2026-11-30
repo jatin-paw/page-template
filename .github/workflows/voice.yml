@@ -1,5 +1,6 @@
 # Push a script (scripts/<name>.txt) or press "Run workflow": VoiceStudio is started on the runner, speaks the script
 # sentence by sentence, and the finished voice lands in out/<name>.wav (committed back here, and kept as a run artifact).
+# NOTE: results are no longer saved in this public repository; finished work goes to Google Drive through the PAW dashboard (Make a video from a PAW job).
 name: Make the voice
 
 on:
@@ -24,7 +25,7 @@ on:
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency: voice            # one voice job at a time
 
@@ -106,11 +107,3 @@ jobs:
         if: failure()
         run: docker logs voicestudio 2>/dev/null | tail -80 || true
 
-      - uses: actions/upload-artifact@v4
-        with: { name: voice, path: out/ }
-
-      - name: Save the finished voice in the repo
-        run: |
-          git config user.name "voice-runner"; git config user.email "voice-runner@users.noreply.github.com"
-          git add out scripts/pasted.txt 2>/dev/null || git add out
-          git diff --cached --quiet || { git commit -m "Voice: $(date -u +%F\ %H:%M)"; git push; }

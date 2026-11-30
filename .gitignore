@@ -1,1 +1,10 @@
 __pycache__/
+out/*
+!out/README.txt
+refs/*
+!refs/README.txt
+audio/*
+!audio/README.txt
+video-ref/*
+!video-ref/README.txt
+job/
