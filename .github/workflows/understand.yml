@@ -51,6 +51,9 @@ jobs:
       - name: Remember the vision model between runs
         uses: actions/cache@v4
         with: { path: ComfyUI/models/LLM, key: florence2-base-v1 }
+      - name: Remember the speech and translation models between runs
+        uses: actions/cache@v4
+        with: { path: ~/.cache/huggingface, key: language-models-v1 }
       - name: Start ComfyUI
         run: |
           cd ComfyUI && nohup python main.py --cpu --listen 127.0.0.1 > ../comfy.log 2>&1 &
@@ -60,6 +63,15 @@ jobs:
         run: |
           mkdir -p out; set -o pipefail
           for f in ${{ steps.pick.outputs.list }}; do case "$f" in */dl-*) args="--every 6 --max 9";; *) args="";; esac; python3 tools/understand.py "$f" $args 2>&1 | tee -a out/understand-log.txt; done
+      - name: Hear, read and translate (Whisper + OCR + NLLB)
+        run: |
+          pip install -q faster-whisper transformers sentencepiece pillow
+          sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-guj tesseract-ocr-hin
+          set -o pipefail
+          for f in ${{ steps.pick.outputs.list }}; do
+            n=$(basename "${f%.*}"); case "$f" in */dl-*) every=6;; *) every=2;; esac
+            python3 tools/language.py "$f" --name "$n" --every $every 2>&1 | tee -a out/understand-log.txt
+          done
       - name: Log if it failed
         if: always()
         run: tail -40 comfy.log > out/comfy-tail.txt 2>/dev/null || true
