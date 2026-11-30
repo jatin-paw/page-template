@@ -1,0 +1,7 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[0;93m2026-11-30 19:50:51.583420746 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+language hi (95%), 1 lines, 10.23s
+   चालीस रिल्स चा दिवस मा बार शहरों मा लाइव थाई। कुल बे करोड आठ लाख व्यूज मरया। शूते काम करियूं। हाँ।
+[0;93m2026-11-30 19:51:12.305172897 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+language hi (96%), 1 lines, 10.59s
+   चालीस रील्स छह दिनों में बारा शहरों में लाइव हुई। कुल मिला कर दो करोड आठ लाक व्यूज मिले। क्या यह काम आया? हाँ।
