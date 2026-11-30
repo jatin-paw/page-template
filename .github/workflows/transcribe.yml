@@ -41,7 +41,7 @@ jobs:
           for f in ${{ steps.pick.outputs.list }}; do python3 tools/transcribe.py "$f" --lang "$LANG_IN" --model "$MODEL_IN"; done
       - name: Make the video from the real recording (only if refs/ has pictures)
         run: |
-          ls refs/*.{jpg,jpeg,png,webp} >/dev/null 2>&1 || { echo "No pictures in refs/, transcript only."; exit 0; }
+          find refs -maxdepth 1 -type f \( -name '*.jpg' -o -name '*.jpeg' -o -name '*.png' -o -name '*.webp' \) | grep -q . || { echo "No pictures in refs/, transcript only."; exit 0; }
           for f in ${{ steps.pick.outputs.list }}; do n=$(basename "${f%.*}")
             python3 tools/render.py --voice "$f" --manifest "out/$n.json" --images refs --out "out/$n.mp4" --size 1080x1920
           done
