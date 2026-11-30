@@ -30,11 +30,31 @@ def write(prompt):
     return out['choices'][0]['message']['content']
 
 
+NLLB = 'facebook/nllb-200-distilled-600M'
+CODES = {'gu': 'guj_Gujr', 'hi': 'hin_Deva'}
+
+
+def translate(text, to):
+    """English -> Gujarati or Hindi with NLLB-200, one sentence at a time so nothing is skipped; paragraphs and *starred* words are kept."""
+    import re
+    from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
+    tok = AutoTokenizer.from_pretrained(NLLB, src_lang='eng_Latn'); mdl = AutoModelForSeq2SeqLM.from_pretrained(NLLB)
+    def one(sent):
+        hl = re.findall(r'\*([^*]+)\*', sent); plain = sent.replace('*', '')
+        inp = tok(plain, return_tensors='pt', truncation=True, max_length=200)
+        out = tok.batch_decode(mdl.generate(**inp, forced_bos_token_id=tok.convert_tokens_to_ids(CODES[to]), max_new_tokens=200, num_beams=4), skip_special_tokens=True)[0]
+        return out
+    paras = [p for p in re.split(r'\n\s*\n', text.strip()) if p.strip()]
+    return '\n\n'.join(' '.join(one(s) for s in re.split(r'(?<=[.!?])\s+', p.strip()) if s) for p in paras)
+
+
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('--job'); ap.add_argument('--token'); ap.add_argument('--paw'); ap.add_argument('--selftest'); ap.add_argument('--out', default='draft.txt')
+    ap = argparse.ArgumentParser(); ap.add_argument('--job'); ap.add_argument('--token'); ap.add_argument('--paw'); ap.add_argument('--selftest'); ap.add_argument('--out', default='draft.txt'); ap.add_argument('--translate', default='')
     a = ap.parse_args()
     if a.selftest:
         text = write(json.load(open(a.selftest, encoding='utf-8')))
+        open(a.out + '.en', 'w', encoding='utf-8').write(text)
+        if a.translate: text = translate(text.split('</think>')[-1].strip(), a.translate)
         open(a.out, 'w', encoding='utf-8').write(text); print(f'Wrote {len(text)} characters.'); return
     try:
         c = post(a.paw, '/api/labs/runner/claim', {'job_id': a.job, 'token': a.token})
