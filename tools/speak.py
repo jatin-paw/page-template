@@ -111,7 +111,7 @@ def main():
     items = []
     for i, (s, gap) in enumerate(parts, 1):
         print(f'[{i}/{len(parts)}] {s[:70]}')
-        data, rate = pcm(trim(speak_edge(voice, s) if a.engine == 'edge' else speak(a.url, a.key, voice, s)))
+        data, rate = pcm(trim(speak_edge(voice, s.replace('*', '')) if a.engine == 'edge' else speak(a.url, a.key, voice, s.replace('*', ''))))
         items.append((data, rate, gap))
     wav, seconds = build(items)
     os.makedirs(a.out, exist_ok=True)

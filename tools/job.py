@@ -9,6 +9,8 @@ was started with, kept only on the runner, and the finished video goes straight 
 import argparse, base64, glob, json, os, re, shutil, subprocess, sys, urllib.request, urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from speak import sentences     # the same sentence splitting the voice uses, so card boundaries line up
 W = os.environ.get('JOB_DIR', 'job')
 VOICES = {'gu': 'gu-IN-DhwaniNeural', 'hi': 'hi-IN-SwaraNeural', 'en': 'en-IN-NeerjaNeural'}
 
@@ -40,6 +42,40 @@ def language_of(job):
     return 'en'
 
 
+def fill(text, v):
+    ep = f"{int(v['episode']):02d}" if v.get('episode') else ''
+    m = {'city': v.get('city') or '', 'series': v.get('series') or '', 'episode': ep, 'handle': v.get('handle') or '', 'page': v.get('page') or ''}
+    return re.sub(r'\{(city|series|episode|handle|page)\}', lambda x: m[x.group(1)], text or '')
+
+
+def compose(script, fmt, v):
+    """The spoken script in the series format: the HOOK (first sentences), then the INTRO card text, the story, and the FOLLOW card text.
+    Returns (script text, [kind of each sentence], card texts). Paragraph breaks are kept so the pauses stay natural."""
+    sents = sentences(script)
+    nh = max(0, min(int(fmt.get('hookSentences', 0) or 0), len(sents)))
+    def para(items):                      # sentences back into paragraphs (a long pause ends one)
+        out, cur = [], []
+        for t, pause in items:
+            cur.append(t)
+            if pause >= 0.6: out.append(' '.join(cur)); cur = []
+        return out + ([' '.join(cur)] if cur else [])
+    parts, kinds, cards = [], [], {}
+    def add(text, kind):
+        sn = sentences(text)
+        parts.append(text); kinds.extend([kind] * len(sn))
+    if nh: add(' '.join(t for t, _ in sents[:nh]), 'hook')
+    intro = fill((fmt.get('intro') or {}).get('text', ''), v) if (fmt.get('intro') or {}).get('on') else ''
+    if intro.strip():
+        cards['intro'] = intro
+        add(' '.join(intro.split('\n')), 'intro')
+    for p in para(sents[nh:]): add(p, 'story')
+    outro = fill((fmt.get('outro') or {}).get('text', ''), v) if (fmt.get('outro') or {}).get('on') else ''
+    if outro.strip():
+        cards['outro'] = outro
+        add(' '.join(outro.split('\n')), 'outro')
+    return '\n\n'.join(parts), kinds, cards
+
+
 def drive_id(url):
     m = re.search(r'/d/([A-Za-z0-9_-]+)', url or '') or re.search(r'[?&]id=([A-Za-z0-9_-]+)', url or '')
     return m.group(1) if m else None
@@ -68,7 +104,7 @@ def main():
     try:
         c = post(a.paw, '/api/labs/runner/claim', {'job_id': a.job, 'token': a.token})
         job, page, env = c['job'], c['page'], c['environment']
-        pal = env.get('palette', {}); lang = language_of(job)
+        pal = env.get('palette', {}); fmt = env.get('format') or {}; lang = language_of(job)
         print(f"Job claimed: kind={job['kind']}, language={lang}, images={len(job.get('ref_images') or [])}")
 
         # pictures: the team's own images, in order (and a logo)
@@ -92,13 +128,24 @@ def main():
             script = (job.get('script') or '').strip()
             if len(script) < 20: raise RuntimeError('The job has no approved script.')
             voice = job.get('voice') or VOICES.get(lang, VOICES['en'])
-            open(f'{W}/script.txt', 'w', encoding='utf-8').write(f'#voice: {voice}\n{script}\n')
+            vals = {'city': page.get('city'), 'series': page.get('series_name'), 'episode': job.get('episode'), 'handle': page.get('follow_handle'), 'page': page.get('name')}
+            text, kinds, cards = compose(script, fmt, vals)
+            open(f'{W}/script.txt', 'w', encoding='utf-8').write(f'#voice: {voice}\n{text}\n')
             sh([sys.executable, f'{HERE}/speak.py', f'{W}/script.txt', '--engine', job.get('engine') or 'edge', '--out', f'{W}/out'])
-            os.rename(f'{W}/out/script.json', f'{W}/out/job.json'); voice_file = f'{W}/out/script.wav'
+            m = json.load(open(f'{W}/out/script.json'))
+            for sent, kd in zip(m['sentences'], kinds): sent['kind'] = kd       # which sentences belong to the intro / follow card
+            json.dump(m, open(f'{W}/out/job.json', 'w', encoding='utf-8'), ensure_ascii=False)
+            json.dump(cards, open(f'{W}/cards.json', 'w', encoding='utf-8'), ensure_ascii=False)
+            voice_file = f'{W}/out/script.wav'
         print('Voice ready.')
 
         cmd = [sys.executable, f'{HERE}/render.py', '--voice', voice_file, '--manifest', f'{W}/out/job.json', '--images', f'{W}/refs', '--out', f'{W}/out/video.mp4', '--size', job.get('size') or '1080x1920',
-               '--accent', pal.get('accent', ''), '--panel', pal.get('panel', ''), '--text', pal.get('text', '')]
+               '--accent', pal.get('accent', ''), '--panel', pal.get('panel', ''), '--text', pal.get('text', ''), '--highlight', pal.get('highlight', ''),
+               '--card', pal.get('card', ''), '--card-text', pal.get('cardText', ''), '--cap-size', (fmt.get('caption') or {}).get('size', 'medium')]
+        if os.path.exists(f'{W}/cards.json'): cmd += ['--cards', f'{W}/cards.json']
+        if (fmt.get('badge') or {}).get('on'):
+            badge = fill(fmt['badge'].get('text', ''), {'episode': job.get('episode')})
+            if badge.strip() and '{' not in badge and job.get('episode'): cmd += ['--badge', badge]
         if logo: cmd += ['--logo', logo]
         else: cmd += ['--brand', page.get('name', '')]
         sh(cmd)
