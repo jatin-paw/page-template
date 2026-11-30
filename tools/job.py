@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Make one video for a PAW Content Labs job, and put it in Google Drive. Started by the workflow "Make a video from a PAW job".
+
+Nothing about the video is stored in this (public) repository: the script, pictures, logo and voice-over are fetched from PAW with the one-time token this run
+was started with, kept only on the runner, and the finished video goes straight to Drive through PAW. The text of the script is never printed.
+
+  python tools/job.py --job <id> --token <token> --paw https://your-paw-address
+"""
+import argparse, base64, glob, json, os, re, shutil, subprocess, sys, urllib.request, urllib.error
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+W = os.environ.get('JOB_DIR', 'job')
+VOICES = {'gu': 'gu-IN-DhwaniNeural', 'hi': 'hi-IN-SwaraNeural', 'en': 'en-IN-NeerjaNeural'}
+
+
+def post(paw, path, body, timeout=120):
+    req = urllib.request.Request(paw.rstrip('/') + path, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'}, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r).get('data')
+    except urllib.error.HTTPError as e:
+        try: msg = json.load(e).get('error', {}).get('message')
+        except Exception: msg = None
+        raise RuntimeError(msg or f'PAW answered {e.code} for {path}')
+
+
+def sh(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode:
+        raise RuntimeError(f"{os.path.basename(cmd[0])} failed: {(r.stderr or r.stdout)[-400:]}")
+    return r
+
+
+def language_of(job):
+    lang = job.get('language') or 'auto'
+    if lang != 'auto': return lang
+    t = job.get('script') or ''
+    if re.search('[઀-૿]', t): return 'gu'
+    if re.search('[ऀ-ॿ]', t): return 'hi'
+    return 'en'
+
+
+def drive_id(url):
+    m = re.search(r'/d/([A-Za-z0-9_-]+)', url or '') or re.search(r'[?&]id=([A-Za-z0-9_-]+)', url or '')
+    return m.group(1) if m else None
+
+
+def download(url, dest):
+    """A Google Drive share link ("anyone with the link") or a direct https link to a file."""
+    i = drive_id(url)
+    target = f'https://drive.google.com/uc?export=download&confirm=t&id={i}' if i else url
+    sh(['curl', '-fsSL', '--max-time', '600', '-o', dest, target])
+    if os.path.getsize(dest) < 1000: raise RuntimeError('The link did not give a file. Is it shared as "anyone with the link"?')
+    r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', dest], capture_output=True, text=True)
+    if r.returncode: raise RuntimeError('The link did not give a readable audio or video file. Is it shared as "anyone with the link"?')
+
+
+def data_url_to_file(u, dest):
+    m = re.match(r'data:image/(jpeg|png|webp);base64,(.+)$', u or '')
+    if not m: return False
+    open(dest, 'wb').write(base64.b64decode(m.group(2))); return True
+
+
+def main():
+    ap = argparse.ArgumentParser(); ap.add_argument('--job', required=True); ap.add_argument('--token', required=True); ap.add_argument('--paw', required=True)
+    a = ap.parse_args()
+    shutil.rmtree(W, ignore_errors=True); os.makedirs(f'{W}/refs'); os.makedirs(f'{W}/out')
+    try:
+        c = post(a.paw, '/api/labs/runner/claim', {'job_id': a.job, 'token': a.token})
+        job, page, env = c['job'], c['page'], c['environment']
+        pal = env.get('palette', {}); lang = language_of(job)
+        print(f"Job claimed: kind={job['kind']}, language={lang}, images={len(job.get('ref_images') or [])}")
+
+        # pictures: the team's own images, in order (and a logo)
+        n = 0
+        for i, u in enumerate(job.get('ref_images') or []):
+            if data_url_to_file(u, f'{W}/refs/{i + 1:02d}.jpg'): n += 1
+        logo = f'{W}/logo.png' if data_url_to_file(page.get('logo') or '', f'{W}/logo.png') else None
+        if n == 0 and job.get('ref_video_url'):
+            download(job['ref_video_url'], f'{W}/refvideo.mp4')
+            sh(['ffmpeg', '-v', 'error', '-y', '-i', f'{W}/refvideo.mp4', '-vf', 'fps=1/6,scale=1080:-2', '-frames:v', '8', f'{W}/refs/%02d.jpg']); n = len(glob.glob(f'{W}/refs/*.jpg'))
+            print(f'No reference images given: used {n} frames of the reference video.')
+        if n == 0: raise RuntimeError('This job has no pictures. Add reference images (or a reference video link) so the video has something to show.')
+
+        # the voice: the team's own recording (Whisper reads it), or the script spoken
+        name = 'job'
+        if job['kind'] == 'voiceover':
+            download(job['voiceover_url'], f'{W}/voice_in')
+            sh([sys.executable, f'{HERE}/transcribe.py', f'{W}/voice_in', '--lang', lang if lang in ('hi', 'gu', 'en') else 'auto', '--out', f'{W}/out'])
+            os.rename(f'{W}/out/voice_in.json', f'{W}/out/job.json'); voice_file = f'{W}/voice_in'
+        else:
+            script = (job.get('script') or '').strip()
+            if len(script) < 20: raise RuntimeError('The job has no approved script.')
+            voice = job.get('voice') or VOICES.get(lang, VOICES['en'])
+            open(f'{W}/script.txt', 'w', encoding='utf-8').write(f'#voice: {voice}\n{script}\n')
+            sh([sys.executable, f'{HERE}/speak.py', f'{W}/script.txt', '--engine', job.get('engine') or 'edge', '--out', f'{W}/out'])
+            os.rename(f'{W}/out/script.json', f'{W}/out/job.json'); voice_file = f'{W}/out/script.wav'
+        print('Voice ready.')
+
+        cmd = [sys.executable, f'{HERE}/render.py', '--voice', voice_file, '--manifest', f'{W}/out/job.json', '--images', f'{W}/refs', '--out', f'{W}/out/video.mp4', '--size', job.get('size') or '1080x1920',
+               '--accent', pal.get('accent', ''), '--panel', pal.get('panel', ''), '--text', pal.get('text', '')]
+        if logo: cmd += ['--logo', logo]
+        else: cmd += ['--brand', page.get('name', '')]
+        sh(cmd)
+        size = os.path.getsize(f'{W}/out/video.mp4'); print(f'Video made ({size / 1e6:.1f} MB). Uploading to Drive.')
+
+        up = post(a.paw, '/api/labs/runner/upload', {'job_id': a.job, 'token': a.token, 'size': size})
+        req = urllib.request.Request(up['uploadUrl'], data=open(f'{W}/out/video.mp4', 'rb').read(), headers={'Content-Type': 'video/mp4'}, method='PUT')
+        with urllib.request.urlopen(req, timeout=600) as r: fid = json.load(r).get('id')
+        if not fid: raise RuntimeError('Google Drive did not return the file.')
+        post(a.paw, '/api/labs/runner/finish', {'job_id': a.job, 'token': a.token, 'ok': True, 'file_id': fid})
+        print('Done: saved to Drive.')
+    except Exception as e:
+        msg = str(e)[:280]
+        print('FAILED:', msg, file=sys.stderr)
+        try: post(a.paw, '/api/labs/runner/finish', {'job_id': a.job, 'token': a.token, 'ok': False, 'error': msg})
+        except Exception as e2: print('Could not report the failure:', e2, file=sys.stderr)
+        sys.exit(1)
+    finally:
+        shutil.rmtree(W, ignore_errors=True)       # nothing about the video stays on the runner
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,35 @@
+# Make a video for a PAW Content Labs job. Started from the PAW dashboard (Labs -> Video jobs -> Run) with only the job's id and a one-time token:
+# the script, pictures and voice-over are fetched from PAW, and the finished video is uploaded to Google Drive through PAW. Nothing about the video is saved in this repository.
+name: Make a video from a PAW job
+run-name: Video job ${{ github.event.inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: { description: 'PAW job id', required: true }
+      token: { description: 'One-time token from PAW', required: true }
+      paw_url: { description: 'PAW address', required: true }
+permissions:
+  contents: read
+concurrency: video-job
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install
+        run: |
+          echo "::add-mask::${{ github.event.inputs.token }}"
+          pip install -q edge-tts pillow faster-whisper
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core libfribidi0
+      - name: Remember the Whisper model between runs
+        uses: actions/cache@v4
+        with: { path: ~/.cache/huggingface, key: whisper-models-v1 }
+      - name: Make the video
+        env:
+          JOB_ID: ${{ github.event.inputs.job_id }}
+          JOB_TOKEN: ${{ github.event.inputs.token }}
+          PAW_URL: ${{ github.event.inputs.paw_url }}
+        run: python3 tools/job.py --job "$JOB_ID" --token "$JOB_TOKEN" --paw "$PAW_URL"
