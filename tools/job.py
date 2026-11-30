@@ -15,7 +15,7 @@ import argparse, base64, json, os, re, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from speak import sentences
-import subs, media
+import subs, media, mix
 import scenes as sc
 from pawlib import progress, post, sh, download, upload_file   # the same sentence splitting the voice uses, so card boundaries line up
 
@@ -173,7 +173,11 @@ def build_mode(a, c, say):
     say('Voice ready')
     json.dump(sc.build_list(scenes, found, cards), open(f'{W}/build.json', 'w', encoding='utf-8'), ensure_ascii=False)
     json.dump(m, open(f'{W}/out/job.json', 'w', encoding='utf-8'), ensure_ascii=False)
-    cmd = [sys.executable, f'{HERE}/render.py', '--voice', voice_file, '--scenes', f'{W}/build.json', '--out', f'{W}/out/video.mp4', '--size', size,
+    audio = voice_file                                      # the soundtrack: the voice alone, or the voice with the music bed and the effects the job (or its environment) asks for
+    if mix.wanted(c.get('sound')):
+        say('Mixing the soundtrack')
+        audio = mix.mix(voice_file, scenes, c['sound'], W, download, say) or voice_file
+    cmd = [sys.executable, f'{HERE}/render.py', '--voice', audio, '--scenes', f'{W}/build.json', '--out', f'{W}/out/video.mp4', '--size', size,
            '--accent', pal.get('accent', ''), '--panel', pal.get('panel', ''), '--text', pal.get('text', ''), '--highlight', pal.get('highlight', ''),
            '--card', pal.get('card', ''), '--card-text', pal.get('cardText', ''), '--cap-size', (fmt.get('caption') or {}).get('size', 'medium')]
     if opts.get('subtitles') == 'off':

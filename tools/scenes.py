@@ -9,6 +9,7 @@ import re
 MAX_SCENES = 60            # the dashboard refuses plans of more than 80 scenes; a long script is merged down to this
 CARD = ('intro', 'outro')
 SPEED = (0.25, 4.0)
+WHOOSH_LEAD = 0.34         # seconds: a whoosh is loudest about 0.34 s into its 0.55 s
 
 
 def natural_key(name):
@@ -119,4 +120,16 @@ def build_list(scenes, found, cards):
         if not m:
             raise RuntimeError(f"Scene {s['id'][1:]} has no picture or clip.")
         out.append({'type': m['type'], 'kind': s['kind'], 'seconds': s['seconds'], 'text': s['text'], 'path': m['path'], 'start': float(s.get('start') or 0), 'speed': clamp_speed(s.get('speed')), 'zoom': s.get('zoom') if s.get('zoom') in ('in', 'out', 'none') else 'in', 'duration': m.get('duration')})
+    return out
+
+
+def sfx_events(scenes):
+    """Where the sound effects go: a bell when the intro card appears, a pop when the follow card appears, and a soft whoosh just before each change of picture
+    between two story scenes (it starts 0.34 s early, so that its loudest moment falls on the cut). Returns [(seconds, name, gain)]."""
+    out, t = [], 0.0
+    for i, s in enumerate(scenes):
+        if s['kind'] == 'intro': out.append((t, 'bell', 0.9))
+        elif s['kind'] == 'outro': out.append((t, 'pop', 0.8))
+        elif i > 0 and scenes[i - 1]['kind'] not in CARD and s.get('media') != scenes[i - 1].get('media'): out.append((max(0.0, t - WHOOSH_LEAD), 'whoosh', 0.7))
+        t += s['seconds']
     return out

@@ -23,7 +23,7 @@ jobs:
       - name: Install
         run: |
           echo "::add-mask::${{ github.event.inputs.token }}"
-          pip install -q edge-tts pillow faster-whisper gdown
+          pip install -q edge-tts pillow numpy faster-whisper gdown
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core libfribidi0
       - name: Remember the Whisper model between runs
         uses: actions/cache@v4

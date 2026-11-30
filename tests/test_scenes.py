@@ -118,6 +118,24 @@ class Build(unittest.TestCase):
         names = ['10.jpg', '2.jpg', 'B.jpg', 'a.jpg', '1.jpg']
         self.assertEqual(sorted(names, key=sc.natural_key), ['1.jpg', '2.jpg', '10.jpg', 'a.jpg', 'B.jpg'])
 
+class SoundEffects(unittest.TestCase):
+    def sc(self, kinds, secs, media):
+        return [{'id': f's{i}', 'kind': k, 'seconds': d, 'media': m} for i, (k, d, m) in enumerate(zip(kinds, secs, media), 1)]
+
+    def test_events_are_exactly_where_they_should_be(self):
+        scenes = self.sc(['hook', 'hook', 'intro', 'story', 'story', 'story', 'outro'], [2.5, 2.5, 3.0, 2.5, 3.0, 3.0, 2.0], ['m1', 'm1', None, 'm2', 'm3', 'm3', None])
+        got = [(round(t, 2), n) for t, n, _ in sc.sfx_events(scenes)]
+        # cuts: s4 starts at 8.0 (after a card: no whoosh), s5 at 10.5 (m2 -> m3: whoosh 0.34 early), s6 at 13.5 (same picture: none), outro at 16.5 (pop); intro at 5.0 (bell)
+        self.assertEqual(got, [(5.0, 'bell'), (10.16, 'whoosh'), (16.5, 'pop')])
+
+    def test_no_whoosh_between_scenes_that_show_the_same_picture_or_right_after_a_card(self):
+        scenes = self.sc(['story', 'story', 'story'], [2.0, 2.0, 2.0], ['m1', 'm1', 'm1'])
+        self.assertEqual(sc.sfx_events(scenes), [])
+
+    def test_a_whoosh_never_starts_before_the_video_does(self):
+        scenes = self.sc(['story', 'story'], [0.2, 2.0], ['m1', 'm2'])
+        self.assertEqual([t for t, n, _ in sc.sfx_events(scenes) if n == 'whoosh'], [0.0])
+
 
 if __name__ == '__main__':
     unittest.main()

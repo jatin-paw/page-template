@@ -57,7 +57,10 @@ def download(url, dest):
     """A Google Drive share link ("anyone with the link") or a direct https link to a file."""
     i = drive_id(url)
     target = f'https://drive.google.com/uc?export=download&confirm=t&id={i}' if i else url
-    sh(['curl', '-fsSL', '--max-time', '600', '-o', dest, target])
+    try:
+        sh(['curl', '-fsSL', '--max-time', '600', '-o', dest, target])
+    except RuntimeError:
+        raise RuntimeError('Could not download the link. Check that it points to a file and is shared as "anyone with the link".')
     if os.path.getsize(dest) < 1000:
         raise RuntimeError('The link did not give a file. Is it shared as "anyone with the link"?')
     r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', dest], capture_output=True, text=True)
