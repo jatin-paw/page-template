@@ -21,7 +21,7 @@ jobs:
       - name: Install the model runner
         run: |
           echo "::add-mask::${{ github.event.inputs.token }}"
-          pip install -q huggingface_hub
+          pip install -q huggingface_hub transformers sentencepiece torch --extra-index-url https://download.pytorch.org/whl/cpu      # transformers + torch: the NLLB translation of Gujarati and Hindi drafts
           pip install -q llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
       - name: Remember the model between runs
         uses: actions/cache@v4

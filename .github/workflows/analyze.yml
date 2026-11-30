@@ -1,0 +1,54 @@
+# Understand a reference video for a PAW Content Labs job: what is said (Whisper), what is written on screen (Tesseract), what is shown (optional, Florence-2 in ComfyUI), all in English too (NLLB).
+# Started from the PAW dashboard (Labs -> Video jobs -> "Understand a reference video") with only the job id and a one-time token. The report goes to the dashboard and to Google Drive; nothing is saved here.
+name: Analyze a reference video
+run-name: Analysis ${{ github.event.inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: { description: 'PAW job id', required: true }
+      token: { description: 'One-time token from PAW', required: true }
+      paw_url: { description: 'PAW address', required: true }
+      shown: { description: 'Also describe the pictures with AI (installs ComfyUI: slower)', required: false, default: 'false' }
+permissions:
+  contents: read
+concurrency: analyze-job
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install
+        run: |
+          echo "::add-mask::${{ github.event.inputs.token }}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg tesseract-ocr tesseract-ocr-guj tesseract-ocr-hin tesseract-ocr-mar tesseract-ocr-ben tesseract-ocr-tam tesseract-ocr-tel tesseract-ocr-kan tesseract-ocr-mal tesseract-ocr-pan tesseract-ocr-urd
+          pip install -q faster-whisper transformers sentencepiece pillow gdown torch --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Remember the speech and translation models between runs
+        uses: actions/cache@v4
+        with: { path: ~/.cache/huggingface, key: language-models-v1 }
+      - name: Install ComfyUI (CPU) and the Florence-2 node (only when the pictures are to be described)
+        if: ${{ github.event.inputs.shown == 'true' }}
+        run: |
+          git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git
+          pip install -q torchvision --extra-index-url https://download.pytorch.org/whl/cpu      # the CPU build (not the huge CUDA one)
+          pip install -q -r ComfyUI/requirements.txt
+          git clone --depth 1 https://github.com/kijai/ComfyUI-Florence2.git ComfyUI/custom_nodes/ComfyUI-Florence2
+          pip install -q -r ComfyUI/custom_nodes/ComfyUI-Florence2/requirements.txt
+      - name: Remember the vision model between runs
+        if: ${{ github.event.inputs.shown == 'true' }}
+        uses: actions/cache@v4
+        with: { path: ComfyUI/models/LLM, key: florence2-base-v1 }
+      - name: Start ComfyUI
+        if: ${{ github.event.inputs.shown == 'true' }}
+        run: |
+          cd ComfyUI && nohup python main.py --cpu --listen 127.0.0.1 > ../comfy.log 2>&1 &
+          for i in $(seq 1 90); do curl -fs http://127.0.0.1:8188/system_stats >/dev/null && break; sleep 3; done
+      - name: Analyze
+        env:
+          JOB_ID: ${{ github.event.inputs.job_id }}
+          JOB_TOKEN: ${{ github.event.inputs.token }}
+          PAW_URL: ${{ github.event.inputs.paw_url }}
+        run: python3 tools/analyze.py --job "$JOB_ID" --token "$JOB_TOKEN" --paw "$PAW_URL"
