@@ -61,6 +61,17 @@ def speak_edge(voice, text):
         return open(wav, 'rb').read()
 
 
+def trim(wav_bytes):
+    """Cut the silence TTS engines leave at both ends of a clip (often ~1s), keeping a short breath, so the pauses we add are the only pauses."""
+    cut = 'silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.06'
+    with tempfile.TemporaryDirectory() as d:
+        a, b = os.path.join(d, 'a.wav'), os.path.join(d, 'b.wav')
+        open(a, 'wb').write(wav_bytes)
+        r = subprocess.run(['ffmpeg', '-y', '-i', a, '-af', f'{cut},areverse,{cut},areverse', '-ar', str(RATE), '-ac', '1', '-sample_fmt', 's16', b], capture_output=True)
+        out = open(b, 'rb').read() if r.returncode == 0 and os.path.exists(b) else b''
+        return out if len(out) > 2000 else wav_bytes   # never lose the clip if trimming misbehaves
+
+
 def pcm(wav_bytes):
     with wave.open(io.BytesIO(wav_bytes)) as w:
         if w.getnchannels() != 1 or w.getsampwidth() != 2:
@@ -96,7 +107,7 @@ def main():
     items = []
     for i, (s, gap) in enumerate(parts, 1):
         print(f'[{i}/{len(parts)}] {s[:70]}')
-        data, rate = pcm(speak_edge(voice, s) if a.engine == 'edge' else speak(a.url, a.key, voice, s))
+        data, rate = pcm(trim(speak_edge(voice, s) if a.engine == 'edge' else speak(a.url, a.key, voice, s)))
         items.append((data, rate, gap))
     wav, seconds = build(items)
     os.makedirs(a.out, exist_ok=True)
