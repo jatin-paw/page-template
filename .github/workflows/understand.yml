@@ -3,7 +3,7 @@
 name: Understand a video (ComfyUI)
 on:
   push:
-    paths: ['video-ref/*.mp4']
+    paths: ['video-ref/*.mp4', 'video-ref/links.txt']
   workflow_dispatch:
     inputs:
       video: { description: 'File name inside video-ref/ (with .mp4)', required: true }
@@ -19,12 +19,24 @@ jobs:
         with: { fetch-depth: 2 }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - name: Pick the videos
+      - name: Pick the videos (and download any Google Drive links in video-ref/links.txt)
         id: pick
         env: { IN_VIDEO: '${{ github.event.inputs.video }}' }
         run: |
-          if [ -n "$IN_VIDEO" ]; then echo "list=video-ref/${IN_VIDEO//[^A-Za-z0-9_.-]/}" >> "$GITHUB_OUTPUT"
-          else echo "list=$(git show --no-renames --name-only --diff-filter=AM --format= HEAD -- 'video-ref/*.mp4' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"; fi
+          list=""
+          if [ -n "$IN_VIDEO" ]; then list="video-ref/${IN_VIDEO//[^A-Za-z0-9_.-]/}"
+          else list="$(git show --no-renames --name-only --diff-filter=AM --format= HEAD -- 'video-ref/*.mp4' | tr '\n' ' ')"; fi
+          if git show --no-renames --name-only --format= HEAD -- video-ref/links.txt | grep -q links.txt || [ -n "$IN_VIDEO" ]; then
+            n=0
+            while read -r url; do
+              [ -z "$url" ] && continue; n=$((n+1))
+              id=$(echo "$url" | sed -nE 's#.*/d/([A-Za-z0-9_-]+).*#\1#p; s#.*[?&]id=([A-Za-z0-9_-]+).*#\1#p' | head -1)
+              [ -z "$id" ] && { echo "Not a Google Drive link, skipped"; continue; }
+              curl -sL -o "video-ref/dl-$n.mp4" "https://drive.google.com/uc?export=download&confirm=t&id=$id"
+              if ffprobe -v error -show_entries format=duration -of csv=p=0 "video-ref/dl-$n.mp4" >/dev/null 2>&1; then list="$list video-ref/dl-$n.mp4"; echo "downloaded link $n ($(du -h video-ref/dl-$n.mp4 | cut -f1))"; else echo "link $n is not a readable video (is it shared as anyone-with-the-link?)"; fi
+            done < video-ref/links.txt
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - name: Install ComfyUI (CPU) and the Florence-2 node
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
@@ -44,10 +56,10 @@ jobs:
       - name: Describe the frames
         run: |
           mkdir -p out; set -o pipefail
-          for f in ${{ steps.pick.outputs.list }}; do python3 tools/understand.py "$f" 2>&1 | tee -a out/understand-log.txt; done
+          for f in ${{ steps.pick.outputs.list }}; do case "$f" in */dl-*) args="--every 6 --max 9";; *) args="";; esac; python3 tools/understand.py "$f" $args 2>&1 | tee -a out/understand-log.txt; done
       - name: Log if it failed
         if: always()
-        run: { tail -40 comfy.log > out/comfy-tail.txt; } 2>/dev/null || true
+        run: tail -40 comfy.log > out/comfy-tail.txt 2>/dev/null || true
       - name: Save the result
         if: always()
         run: |
