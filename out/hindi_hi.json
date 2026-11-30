@@ -1,0 +1,26 @@
+{
+  "name": "hindi_hi",
+  "engine": "recording",
+  "language": "hi",
+  "model": "large-v3",
+  "seconds": 10.59,
+  "lead": 0.0,
+  "tail": 0.568,
+  "sentences": [
+    {
+      "text": "चालीस रील्स छै दिनों में बारा शहरों में लाइव हुई, कुल मिलाकर दो करोड आठ",
+      "seconds": 6.62,
+      "pause": 0.0
+    },
+    {
+      "text": "लाक व्यूज मिले, क्या यह काम आया?",
+      "seconds": 2.64,
+      "pause": 0.08
+    },
+    {
+      "text": "हाँ",
+      "seconds": 0.68,
+      "pause": 0.0
+    }
+  ]
+}
