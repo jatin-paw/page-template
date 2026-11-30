@@ -32,11 +32,13 @@ jobs:
               [ -z "$url" ] && continue; n=$((n+1))
               id=$(echo "$url" | sed -nE 's#.*/d/([A-Za-z0-9_-]+).*#\1#p; s#.*[?&]id=([A-Za-z0-9_-]+).*#\1#p' | head -1)
               [ -z "$id" ] && { echo "Not a Google Drive link, skipped"; continue; }
-              curl -sL -o "video-ref/dl-$n.mp4" "https://drive.google.com/uc?export=download&confirm=t&id=$id"
+              mkdir -p out
+              curl -sL -o "video-ref/dl-$n.mp4" -w "link $n: HTTP %{http_code}, %{size_download} bytes, %{content_type}\n" "https://drive.google.com/uc?export=download&confirm=t&id=$id" | tee -a out/pick-log.txt
+              head -c 200 "video-ref/dl-$n.mp4" | tr -c '[:print:]\n' '.' | head -3 >> out/pick-log.txt
               if ffprobe -v error -show_entries format=duration -of csv=p=0 "video-ref/dl-$n.mp4" >/dev/null 2>&1; then list="$list video-ref/dl-$n.mp4"; echo "downloaded link $n ($(du -h video-ref/dl-$n.mp4 | cut -f1))"; else echo "link $n is not a readable video (is it shared as anyone-with-the-link?)"; fi
             done < video-ref/links.txt
           fi
-          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "list=[$list]" | tee -a out/pick-log.txt; echo "list=$list" >> "$GITHUB_OUTPUT"
       - name: Install ComfyUI (CPU) and the Florence-2 node
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
