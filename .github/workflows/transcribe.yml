@@ -1,0 +1,53 @@
+# A REAL recording in audio/ -> Whisper understands it (Hindi, Gujarati, English) -> transcript + timing -> a video built on the real recording.
+name: Understand a recording (Whisper)
+on:
+  push:
+    paths: ['audio/*.mp3', 'audio/*.m4a', 'audio/*.wav', 'audio/*.ogg']
+  workflow_dispatch:
+    inputs:
+      audio: { description: 'File name inside audio/ (with extension)', required: true }
+      language: { description: 'auto, hi (Hindi), gu (Gujarati) or en', default: 'auto' }
+      model: { description: 'large-v3 is the most accurate (slow on CPU, fine for 1-3 minutes); medium or small are faster', default: 'large-v3' }
+permissions:
+  contents: write
+concurrency: whisper
+jobs:
+  transcribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Pick the recordings
+        id: pick
+        env: { IN_AUDIO: '${{ github.event.inputs.audio }}' }
+        run: |
+          if [ -n "$IN_AUDIO" ]; then echo "list=audio/${IN_AUDIO//[^A-Za-z0-9_.-]/}" >> "$GITHUB_OUTPUT"
+          else echo "list=$(git show --name-only --diff-filter=AM --format= HEAD -- 'audio/*.mp3' 'audio/*.m4a' 'audio/*.wav' 'audio/*.ogg' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"; fi
+      - name: Install Whisper, ffmpeg and Indic fonts
+        run: |
+          pip install -q faster-whisper
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core
+      - name: Remember the Whisper model between runs
+        uses: actions/cache@v4
+        with: { path: ~/.cache/huggingface, key: whisper-models-v1 }
+      - name: Transcribe
+        env:
+          LANG_IN: ${{ github.event.inputs.language || 'auto' }}
+          MODEL_IN: ${{ github.event.inputs.model || 'large-v3' }}
+        run: |
+          for f in ${{ steps.pick.outputs.list }}; do python3 tools/transcribe.py "$f" --lang "$LANG_IN" --model "$MODEL_IN"; done
+      - name: Make the video from the real recording (only if refs/ has pictures)
+        run: |
+          ls refs/*.{jpg,jpeg,png,webp} >/dev/null 2>&1 || { echo "No pictures in refs/, transcript only."; exit 0; }
+          for f in ${{ steps.pick.outputs.list }}; do n=$(basename "${f%.*}")
+            python3 tools/render.py --voice "$f" --manifest "out/$n.json" --images refs --out "out/$n.mp4" --size 1080x1920
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: transcript, path: out/ }
+      - name: Save in the repo
+        run: |
+          git config user.name "whisper-runner"; git config user.email "whisper-runner@users.noreply.github.com"
+          git add out && { git diff --cached --quiet || { git commit -q -m "Transcript: $(date -u +%F\ %H:%M)"; git pull -q --rebase origin "$GITHUB_REF_NAME"; git push; }; }

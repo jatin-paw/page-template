@@ -10,7 +10,7 @@ Writes out/<name>.wav and out/<name>.json (the sentences and their pauses). Stan
 import argparse, io, json, os, re, subprocess, sys, tempfile, urllib.request, urllib.error, wave
 
 RATE = 24000
-GAP = {'.': 0.34, '?': 0.30, '!': 0.28}   # pause after a sentence, by its ending
+GAP = {'.': 0.34, '?': 0.30, '!': 0.28, '।': 0.34}   # pause after a sentence, by its ending
 PARAGRAPH = 0.62
 
 
@@ -21,7 +21,7 @@ def sentences(text):
         para = ' '.join(para.split())
         if not para:
             continue
-        parts = [p for p in re.split(r'(?<=[.!?])\s+', para) if p]
+        parts = [p for p in re.split(r'(?<=[.!?।])\s+', para) if p]
         merged = []
         for p in parts:
             if merged and len(merged[-1]) < 10:
@@ -98,6 +98,10 @@ def main():
     a = ap.parse_args()
     voice = a.voice or ('en-IN-NeerjaNeural' if a.engine == 'edge' else 'default')
     text = open(a.script, encoding='utf-8').read()
+    first = text.lstrip().split('\n', 1)[0].strip()
+    if first.lower().startswith('#voice:'):            # first line of a script can pick the voice, e.g.  #voice: hi-IN-SwaraNeural
+        voice = voice if a.voice else first.split(':', 1)[1].strip() or voice
+        text = text.lstrip().split('\n', 1)[1] if '\n' in text.lstrip() else ''
     if len(text) > 6000:
         raise SystemExit('Script is over 6,000 characters; split it into smaller files.')
     parts = sentences(text)

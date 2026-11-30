@@ -7,6 +7,17 @@ Needs ffmpeg and the DejaVu fonts (both on GitHub's ubuntu runners). Standard li
 import argparse, glob, json, os, subprocess, tempfile, textwrap
 
 FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+# Gujarati and Devanagari (Hindi) need fonts that have those letters; the workflow installs fonts-noto-core.
+SCRIPTS = [('Gujarati', 0x0A80, 0x0AFF), ('Devanagari', 0x0900, 0x097F)]
+
+
+def font_for(text):
+    for name, lo, hi in SCRIPTS:
+        if any(lo <= ord(c) <= hi for c in text):
+            for f in glob.glob(f'/usr/share/fonts/**/NotoSans{name}-Bold.ttf', recursive=True) + glob.glob(f'/usr/share/fonts/**/NotoSans{name}[[]*.ttf', recursive=True):
+                return f
+            raise SystemExit(f'Captions contain {name} text but no Noto Sans {name} font is installed (apt install fonts-noto-core).')
+    return FONT
 FPS = 30
 
 
@@ -25,7 +36,7 @@ def clip(image, text, seconds, w, h, zoom_in, tmp, i, brand):
           f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS},"
           f"drawbox=x=0:y=ih-ih*0.30:w=iw:h=ih*0.30:color=black@0.55:t=fill,"
           f"drawbox=x=iw*0.06:y=ih-ih*0.30:w=iw*0.012:h=ih*0.30:color=0xC81E3C:t=fill,"
-          f"drawtext=fontfile={FONT}:textfile={cap}:fontcolor=white:fontsize=h*0.034:line_spacing=10:x=w*0.10:y=h-h*0.30+(h*0.30-text_h)/2")
+          f"drawtext=fontfile={font_for(text)}:text_shaping=1:textfile={cap}:fontcolor=white:fontsize=h*0.034:line_spacing=10:x=w*0.10:y=h-h*0.30+(h*0.30-text_h)/2")
     if brand:
         vf += f",drawtext=fontfile={FONT}:text='{brand}':fontcolor=0xFFFFFF@0.85:fontsize=h*0.022:x=w*0.06:y=h*0.04"
     out = os.path.join(tmp, f'c{i}.mp4')
