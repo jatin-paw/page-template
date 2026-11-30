@@ -28,3 +28,11 @@ Two engines (pick when you press *Run workflow*; a plain push uses `edge`):
 * **Not tested end to end yet.** `tools/speak.py` was tested against stand-ins for both engines. Run `scripts/hello.txt` once on GitHub to prove each
   (for VoiceStudio the first run also downloads the model; if it times out, run it again, the download is cached).
 * Cloning a voice: only with the owner's permission.
+
+## Real first (the order we use)
+1. **A real recording** (a person's voice-over) -> `audio/` (name it `reel12_gu.m4a`, `_hi` or `_en` so Whisper knows the language) -> transcript to check -> video on the real audio.
+2. **Real photos and footage** of the actual subject in `refs/`.
+3. A neural reading of the script (`edge`) only when there is no recording.
+4. ComfyUI pictures only for mood scenes where no real image exists: they can invent details (the first test invented a US flag on a phone). Check every picture.
+
+Whisper reads Hindi well and Gujarati less well. Always read the transcript before the video goes out: names, numbers and short words are where it slips.
