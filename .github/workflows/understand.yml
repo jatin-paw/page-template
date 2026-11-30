@@ -19,6 +19,8 @@ jobs:
         with: { fetch-depth: 2 }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Pick the videos (and download any Google Drive links in video-ref/links.txt)
         id: pick
         env: { IN_VIDEO: '${{ github.event.inputs.video }}' }
@@ -41,7 +43,6 @@ jobs:
           echo "list=[$list]" | tee -a out/pick-log.txt; echo "list=$list" >> "$GITHUB_OUTPUT"
       - name: Install ComfyUI (CPU) and the Florence-2 node
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git
           pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -q -r ComfyUI/requirements.txt
