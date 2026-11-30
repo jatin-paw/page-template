@@ -2,6 +2,8 @@
 # Also the speed test: it prints seconds per step, which tells us whether AI video could ever fit.
 name: Make pictures (ComfyUI)
 on:
+  push:
+    paths: ['comfy/prompts.txt']      # edit this file (one scene per line) to make pictures without opening the Run workflow form
   workflow_dispatch:
     inputs:
       prompts: { description: 'One picture per line (describe each scene)', required: true, default: 'a red vintage car on a coastal road at sunset, cinematic' }
@@ -40,15 +42,15 @@ jobs:
         env:
           PROMPTS: ${{ github.event.inputs.prompts }}
         run: |
-          printf '%s\n' "$PROMPTS" > prompts.txt
-          python3 tools/comfy.py "${{ github.event.inputs.size }}" "${{ github.event.inputs.steps }}" prompts.txt
+          if [ -n "$PROMPTS" ]; then printf '%s\n' "$PROMPTS" > prompts.txt; else cp comfy/prompts.txt prompts.txt; fi
+          python3 tools/comfy.py "${{ github.event.inputs.size || '384' }}" "${{ github.event.inputs.steps || '15' }}" prompts.txt
       - name: Log if it failed
         if: failure()
         run: tail -60 comfy.log
       - uses: actions/upload-artifact@v4
         with: { name: pictures, path: ComfyUI/output/ }
       - name: Save into refs/
-        if: github.event.inputs.save_to_refs == 'true'
+        if: github.event_name == 'push' || github.event.inputs.save_to_refs == 'true'
         run: |
           cp ComfyUI/output/*.png refs/
           git config user.name "comfy-runner"; git config user.email "comfy-runner@users.noreply.github.com"
