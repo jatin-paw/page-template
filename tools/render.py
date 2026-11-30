@@ -4,21 +4,60 @@ Nothing is invented: only the images the team supplied are shown, in order.
 
   python tools/render.py --voice out/x.wav --manifest out/x.json --images refs/ --out out/x.mp4 [--size 1080x1920]
 Needs ffmpeg and the DejaVu fonts (both on GitHub's ubuntu runners). Standard library only."""
-import argparse, glob, json, os, subprocess, tempfile, textwrap
+import argparse, glob, json, os, subprocess, tempfile
 
 FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
 # Gujarati and Devanagari (Hindi) need fonts that have those letters; the workflow installs fonts-noto-core.
 SCRIPTS = [('Gujarati', 0x0A80, 0x0AFF), ('Devanagari', 0x0900, 0x097F)]
+FPS = 30
 
 
 def font_for(text):
+    dirs = [d for d in (os.environ.get('FONT_DIR'), '/usr/share/fonts') if d]
     for name, lo, hi in SCRIPTS:
         if any(lo <= ord(c) <= hi for c in text):
-            for f in glob.glob(f'/usr/share/fonts/**/NotoSans{name}-Bold.ttf', recursive=True) + glob.glob(f'/usr/share/fonts/**/NotoSans{name}[[]*.ttf', recursive=True):
-                return f
+            for d in dirs:
+                for f in glob.glob(f'{d}/**/NotoSans{name}-Bold.ttf', recursive=True):
+                    return f
             raise SystemExit(f'Captions contain {name} text but no Noto Sans {name} font is installed (apt install fonts-noto-core).')
     return FONT
-FPS = 30
+
+
+def load_font(path, size):
+    """Pillow with the RAQM layout engine shapes Indic letters correctly (ffmpeg's drawtext puts the short-i vowel sign in the wrong place)."""
+    from PIL import ImageFont, features
+    if not features.check('raqm'):
+        raise SystemExit('Pillow was built without raqm (text shaping). pip install -U pillow and apt install libfribidi0.')
+    f = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.RAQM)
+    try:                                    # a variable font (one file, many weights): ask for bold
+        f.set_variation_by_axes([min(max(700, ax['minimum']), ax['maximum']) if str(ax['name']).lower().find('weight') >= 0 else ax['default'] for ax in f.get_variation_axes()])
+    except (OSError, AttributeError, KeyError):
+        pass
+    return f
+
+
+def wrap(text, font, max_px):
+    lines, cur = [], ''
+    for word in text.split():
+        trial = (cur + ' ' + word).strip()
+        if cur and font.getlength(trial) > max_px:
+            lines.append(cur); cur = word
+        else:
+            cur = trial
+    return lines + ([cur] if cur else [])
+
+
+def caption_png(text, w, h, path):
+    """The caption as a transparent picture the size of the bottom panel."""
+    from PIL import Image, ImageDraw
+    panel_h = int(h * 0.30); fs = int(h * 0.034); lh = int(fs * 1.5)
+    font = load_font(font_for(text), fs)
+    lines = wrap(text, font, w * 0.80)
+    img = Image.new('RGBA', (w, panel_h), (0, 0, 0, 0)); d = ImageDraw.Draw(img)
+    y = (panel_h - len(lines) * lh) / 2
+    for line in lines:
+        d.text((w * 0.10, y), line, font=font, fill=(255, 255, 255, 255)); y += lh
+    img.save(path)
 
 
 def run(cmd):
@@ -29,23 +68,19 @@ def run(cmd):
 
 def clip(image, text, seconds, w, h, zoom_in, tmp, i, brand):
     frames = max(1, round(seconds * FPS))
-    lines = textwrap.wrap(text, 26 if w < h else 46)
-    caps = []
-    for k, line in enumerate(lines):                    # one drawtext per line: a newline inside shaped Indic text can print as an empty box
-        f = os.path.join(tmp, f'cap{i}_{k}.txt'); open(f, 'w', encoding='utf-8').write(line); caps.append(f)
-    fs = h * 0.034; lh = fs * 1.4; top = h - h * 0.30 + (h * 0.30 - len(lines) * lh) / 2
+    cap = os.path.join(tmp, f'cap{i}.png'); caption_png(text, w, h, cap)
     z = f"min(1.0+0.12*on/{frames},1.12)" if zoom_in else f"max(1.12-0.12*on/{frames},1.0)"
     big = f'{w * 2}:{h * 2}'
-    vf = (f"scale={big}:force_original_aspect_ratio=increase,crop={big},"
-          f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS},"
-          f"drawbox=x=0:y=ih-ih*0.30:w=iw:h=ih*0.30:color=black@0.55:t=fill,"
-          f"drawbox=x=iw*0.06:y=ih-ih*0.30:w=iw*0.012:h=ih*0.30:color=0xC81E3C:t=fill")
-    for k, f in enumerate(caps):
-        vf += (f",drawtext=fontfile={font_for(text)}:text_shaping=1:textfile={f}:fontcolor=white:fontsize={fs:.1f}:x=w*0.10:y={top + k * lh:.1f}")
+    chain = (f"[0:v]scale={big}:force_original_aspect_ratio=increase,crop={big},"
+             f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS},"
+             f"drawbox=x=0:y=ih-ih*0.30:w=iw:h=ih*0.30:color=black@0.55:t=fill,"
+             f"drawbox=x=iw*0.06:y=ih-ih*0.30:w=iw*0.012:h=ih*0.30:color=0xC81E3C:t=fill")
     if brand:
-        vf += f",drawtext=fontfile={FONT}:text='{brand}':fontcolor=0xFFFFFF@0.85:fontsize=h*0.022:x=w*0.06:y=h*0.04"
+        chain += f",drawtext=fontfile={FONT}:text='{brand}':fontcolor=0xFFFFFF@0.85:fontsize=h*0.022:x=w*0.06:y=h*0.04"
+    chain += f"[bg];[bg][1:v]overlay=0:{h - int(h * 0.30)}:shortest=1,format=yuv420p[v]"
     out = os.path.join(tmp, f'c{i}.mp4')
-    run(['ffmpeg', '-y', '-loop', '1', '-i', image, '-vf', vf, '-t', f'{seconds:.3f}', '-r', str(FPS), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', out])
+    run(['ffmpeg', '-y', '-loop', '1', '-i', image, '-loop', '1', '-i', cap, '-filter_complex', chain, '-map', '[v]', '-t', f'{seconds:.3f}', '-r', str(FPS),
+         '-c:v', 'libx264', '-preset', 'veryfast', out])
     return out
 
 

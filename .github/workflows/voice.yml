@@ -95,7 +95,8 @@ jobs:
 
       - name: Make the video (only if reference images are in refs/)
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-core   # letters for Hindi and Gujarati captions
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-core libfribidi0   # letters + text shaping for Hindi and Gujarati captions
+          pip install -q pillow
           find refs -maxdepth 1 -type f \( -name '*.jpg' -o -name '*.jpeg' -o -name '*.png' -o -name '*.webp' \) | grep -q . || { echo "No images in refs/, voice only."; exit 0; }
           for f in $(echo ${{ steps.pick.outputs.list }}); do n=$(basename "$f" .txt)
             python3 tools/render.py --voice "out/$n.wav" --manifest "out/$n.json" --images refs --out "out/$n.mp4" --size 1080x1920
