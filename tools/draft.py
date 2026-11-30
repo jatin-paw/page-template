@@ -20,6 +20,33 @@ def post(paw, path, body, timeout=120):
         raise RuntimeError(msg or f'PAW answered {e.code} for {path}')
 
 
+def apply_fixes(text, fixes):
+    for line in (fixes or '').split('\n'):
+        i = line.find('=')
+        if i < 1: continue
+        a, b = line[:i].strip(), line[i + 1:].strip()
+        if a: text = text.replace(a, b)
+    return text
+
+
+def assemble(c):
+    """The prompt from PAW's pieces. For Gujarati and Hindi the old scripts are first translated to English (the model reads and writes English)."""
+    ex = c.get('examples') or []
+    if c.get('translate_to') and ex:
+        src = c['translate_to']
+        ex = [{'title': e.get('title'), 'body': translate(e['body'], 'en', src)} for e in ex]
+    head = ''
+    if ex:
+        head = 'Past scripts from this series. Match their voice, rhythm and structure (do not copy their facts):\n\n' + '\n\n'.join(f"--- Example {n + 1}" + (f": {e['title']}" if e.get('title') else '') + '\n' + e['body'] for n, e in enumerate(ex)) + '\n\n'
+    return {'system': c['system'], 'user': head + c['brief']}
+
+
+def finish(c, text):
+    text = text.split('</think>')[-1].strip()
+    if c.get('translate_to'): text = translate(text, c['translate_to'], 'en')
+    return apply_fixes(text, c.get('fixes'))
+
+
 def write(prompt):
     from huggingface_hub import hf_hub_download
     from llama_cpp import Llama
@@ -31,16 +58,18 @@ def write(prompt):
 
 
 NLLB = 'facebook/nllb-200-distilled-600M'
-CODES = {'gu': 'guj_Gujr', 'hi': 'hin_Deva'}
+CODES = {'gu': 'guj_Gujr', 'hi': 'hin_Deva', 'en': 'eng_Latn'}
+_nllb = {}
 
 
-def translate(text, to):
-    """English -> Gujarati or Hindi with NLLB-200, one sentence at a time so nothing is skipped; paragraphs and *starred* words are kept."""
+def translate(text, to, src='en'):
+    """Between English, Gujarati and Hindi with NLLB-200, one sentence at a time so nothing is skipped; paragraphs are kept."""
     import re
     from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
-    tok = AutoTokenizer.from_pretrained(NLLB, src_lang='eng_Latn'); mdl = AutoModelForSeq2SeqLM.from_pretrained(NLLB)
+    if 'm' not in _nllb: _nllb['m'] = AutoModelForSeq2SeqLM.from_pretrained(NLLB)
+    mdl = _nllb['m']; tok = AutoTokenizer.from_pretrained(NLLB, src_lang=CODES[src])
     def one(sent):
-        hl = re.findall(r'\*([^*]+)\*', sent); plain = sent.replace('*', '')
+        plain = sent.replace('*', '')
         inp = tok(plain, return_tensors='pt', truncation=True, max_length=200)
         out = tok.batch_decode(mdl.generate(**inp, forced_bos_token_id=tok.convert_tokens_to_ids(CODES[to]), max_new_tokens=200, num_beams=4), skip_special_tokens=True)[0]
         return out
@@ -49,18 +78,18 @@ def translate(text, to):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('--job'); ap.add_argument('--token'); ap.add_argument('--paw'); ap.add_argument('--selftest'); ap.add_argument('--out', default='draft.txt'); ap.add_argument('--translate', default='')
+    ap = argparse.ArgumentParser(); ap.add_argument('--job'); ap.add_argument('--token'); ap.add_argument('--paw'); ap.add_argument('--selftest'); ap.add_argument('--out', default='draft.txt')
     a = ap.parse_args()
     if a.selftest:
-        text = write(json.load(open(a.selftest, encoding='utf-8')))
-        open(a.out + '.en', 'w', encoding='utf-8').write(text)
-        if a.translate: text = translate(text.split('</think>')[-1].strip(), a.translate)
-        open(a.out, 'w', encoding='utf-8').write(text); print(f'Wrote {len(text)} characters.'); return
+        c = json.load(open(a.selftest, encoding='utf-8')); prompt = assemble(c)
+        open(a.out + '.prompt', 'w', encoding='utf-8').write(prompt['user'])
+        raw = write(prompt); open(a.out + '.en', 'w', encoding='utf-8').write(raw)
+        text = finish(c, raw); open(a.out, 'w', encoding='utf-8').write(text); print(f'Wrote {len(text)} characters.'); return
     try:
         c = post(a.paw, '/api/labs/runner/claim', {'job_id': a.job, 'token': a.token})
         if c.get('mode') != 'draft': raise RuntimeError('This job is not waiting for a draft.')
         print(f"Prompt received ({c.get('examples_used', 0)} old scripts used). Writing…", flush=True)
-        text = write(c['prompt'])
+        text = finish(c, write(assemble(c)))
         post(a.paw, '/api/labs/runner/draft', {'job_id': a.job, 'token': a.token, 'ok': True, 'script': text})
         print('Draft sent.')
     except Exception as e:

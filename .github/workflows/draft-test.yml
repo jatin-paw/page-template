@@ -19,7 +19,7 @@ jobs:
       - uses: actions/cache@v4
         with: { path: ~/.cache/huggingface, key: draft-model-qwen3-4b-v1 }
       - run: |
-          start=$(date +%s); python3 tools/draft.py --selftest draft-test/prompt.json --out draft-test/output.txt --translate gu 2>&1 | tail -5
+          start=$(date +%s); python3 tools/draft.py --selftest draft-test/prompt.json --out draft-test/output.txt 2>&1 | tail -5
           echo "seconds: $(( $(date +%s) - start ))" > draft-test/timing.txt
       - run: |
           git config user.name "draft-test"; git config user.email "draft-test@users.noreply.github.com"
