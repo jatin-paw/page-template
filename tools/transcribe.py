@@ -19,6 +19,29 @@ def to_manifest(segments, total, name, lang, model):
             'lead': round(segs[0][0], 3) if segs else 0.0, 'tail': round(max(0.0, total - segs[-1][1]), 3) if segs else 0.0, 'sentences': sentences}
 
 
+def split_words(words, max_chars=70, min_gap=0.35):
+    """words: [(start, end, text)] -> [(start, end, line)] cut at sentence ends (. ? ! danda), at a clear pause once a line is long enough, or at max_chars."""
+    out, cur = [], []
+    for i, (s, e, t) in enumerate(words):
+        cur.append((s, e, t))
+        text = ''.join(w[2] for w in cur).strip()
+        nxt = words[i + 1][0] if i + 1 < len(words) else None
+        end_sentence = text.rstrip('"\')”’')[-1:] in '.?!।'
+        pause = nxt is not None and nxt - e >= min_gap and len(text) >= 28
+        if nxt is None or end_sentence and len(text) >= 8 or pause or len(text) >= max_chars:
+            out.append((cur[0][0], e, text)); cur = []
+    return out
+
+
+def lang_from_name(path, chosen):
+    """A file named like reel12_gu.m4a forces Gujarati (gu), _hi Hindi, _en English; Whisper's auto-detect often takes Gujarati for Hindi."""
+    import re
+    if chosen != 'auto':
+        return chosen
+    m = re.search(r'[_-](gu|hi|en)\.[A-Za-z0-9]+$', path.lower())
+    return m.group(1) if m else 'auto'
+
+
 def duration(path):
     r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', path], capture_output=True, text=True)
     return float(r.stdout.strip())
@@ -37,8 +60,10 @@ def main():
     a = ap.parse_args()
     from faster_whisper import WhisperModel          # imported here so the pure part above can be tested without it
     model = WhisperModel(a.model, device='cpu', compute_type='int8')
-    segs, info = model.transcribe(load_audio(a.audio), language=None if a.lang == 'auto' else a.lang, vad_filter=True, beam_size=5, condition_on_previous_text=False)
-    segments = [(s.start, s.end, s.text) for s in segs]
+    lang = lang_from_name(a.audio, a.lang)
+    segs, info = model.transcribe(load_audio(a.audio), language=None if lang == 'auto' else lang, vad_filter=True, beam_size=5, condition_on_previous_text=False, word_timestamps=True)
+    words = [(w.start, w.end, w.word) for s in segs for w in (s.words or [])]
+    segments = split_words(words)
     name = os.path.splitext(os.path.basename(a.audio))[0]
     m = to_manifest(segments, duration(a.audio), name, info.language, a.model)
     os.makedirs(a.out, exist_ok=True)
