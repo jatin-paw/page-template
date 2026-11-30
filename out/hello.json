@@ -1,6 +1,6 @@
 {
   "name": "hello",
-  "seconds": 19.65,
+  "seconds": 14.12,
   "voice": "en-IN-NeerjaNeural",
   "engine": "edge",
   "lead": 0.25,
@@ -9,27 +9,27 @@
     {
       "text": "Forty reels went live, across twelve cities, in just six days.",
       "pause": 0.62,
-      "seconds": 5.76
+      "seconds": 4.722
     },
     {
       "text": "Together they earned two crore eight lakh views.",
       "pause": 0.34,
-      "seconds": 3.816
+      "seconds": 2.779
     },
     {
       "text": "The best one alone passed nine lakh.",
       "pause": 0.62,
-      "seconds": 3.6
+      "seconds": 2.522
     },
     {
       "text": "Did it work?",
       "pause": 0.3,
-      "seconds": 1.968
+      "seconds": 0.877
     },
     {
       "text": "Yes!",
       "pause": 0.0,
-      "seconds": 1.872
+      "seconds": 0.59
     }
   ]
 }
