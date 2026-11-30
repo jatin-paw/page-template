@@ -1,0 +1,111 @@
+# Push a script (scripts/<name>.txt) or press "Run workflow": VoiceStudio is started on the runner, speaks the script
+# sentence by sentence, and the finished voice lands in out/<name>.wav (committed back here, and kept as a run artifact).
+name: Make the voice
+
+on:
+  push:
+    paths: ['scripts/*.txt']
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 'Script file name in scripts/ (without .txt), or leave empty and paste the text below'
+        required: false
+      text:
+        description: 'Or paste the script here (saved as scripts/pasted.txt)'
+        required: false
+      engine:
+        description: 'edge = free Microsoft neural voices (fast, recommended) | voicestudio = VoiceStudio in Docker (slow on CPU)'
+        required: false
+        default: 'edge'
+        type: choice
+        options: [edge, voicestudio]
+      voice:
+        description: 'Voice id (edge: en-IN-NeerjaNeural, en-IN-PrabhatNeural, en-US-AndrewNeural...; voicestudio: default)'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency: voice            # one voice job at a time
+
+jobs:
+  speak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+
+      - name: Work out which scripts to speak
+        id: pick
+        env:
+          IN_SCRIPT: ${{ github.event.inputs.script }}
+          IN_TEXT: ${{ github.event.inputs.text }}
+        run: |
+          set -e
+          if [ -n "$IN_TEXT" ]; then printf '%s\n' "$IN_TEXT" > scripts/pasted.txt; echo "list=scripts/pasted.txt" >> "$GITHUB_OUTPUT"
+          elif [ -n "$IN_SCRIPT" ]; then echo "list=scripts/${IN_SCRIPT//[^A-Za-z0-9_-]/}.txt" >> "$GITHUB_OUTPUT"
+          else echo "list=$(git show --name-only --diff-filter=AM --format= HEAD -- 'scripts/*.txt' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Free disk space (the VoiceStudio image is large)
+        if: github.event.inputs.engine == 'voicestudio'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - name: Remember downloaded voice models between runs
+        if: github.event.inputs.engine == 'voicestudio'
+        uses: actions/cache@v4
+        with:
+          path: ~/voicestudio-data
+          key: voicestudio-models-v1
+
+      - name: Install edge-tts and ffmpeg
+        if: github.event.inputs.engine != 'voicestudio'
+        run: pip install -q edge-tts && sudo apt-get install -y -qq ffmpeg
+
+      - name: Start VoiceStudio
+        if: github.event.inputs.engine == 'voicestudio'
+        run: |
+          mkdir -p ~/voicestudio-data
+          echo "KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          KEY=$(grep ^KEY= "$GITHUB_ENV" | cut -d= -f2)
+          docker run -d --name voicestudio -p 127.0.0.1:3900:3900 \
+            -e OMNIVOICE_API_KEY="$KEY" -e OMNIVOICE_ANALYTICS_DISABLED=1 \
+            -e OMNIVOICE_DATA_DIR=/app/omnivoice_data \
+            -v "$HOME/voicestudio-data:/app/omnivoice_data" \
+            ghcr.io/debpalash/voicestudio:stable
+          for i in $(seq 1 90); do curl -fs http://127.0.0.1:3900/health >/dev/null && break; sleep 5; done
+          curl -fs http://127.0.0.1:3900/health || { docker logs voicestudio | tail -60; exit 1; }
+
+      - name: Speak the scripts
+        env:
+          VOICE: ${{ github.event.inputs.voice }}
+          ENGINE: ${{ github.event.inputs.engine || 'edge' }}
+          LIST: ${{ steps.pick.outputs.list }}
+        run: |
+          set -e
+          [ -n "$(echo $LIST)" ] || { echo "No script to speak."; exit 0; }
+          for f in $LIST; do
+            python3 tools/speak.py "$f" --engine "$ENGINE" --url http://127.0.0.1:3900 --key "${KEY:-}" ${VOICE:+--voice "$VOICE"}
+          done
+
+      - name: Make the video (only if reference images are in refs/)
+        run: |
+          ls refs/*.{jpg,jpeg,png,webp} >/dev/null 2>&1 || { echo "No images in refs/, voice only."; exit 0; }
+          for f in $(echo ${{ steps.pick.outputs.list }}); do n=$(basename "$f" .txt)
+            python3 tools/render.py --voice "out/$n.wav" --manifest "out/$n.json" --images refs --out "out/$n.mp4" --size 1080x1920
+          done
+
+      - name: Show VoiceStudio log if it failed
+        if: failure()
+        run: docker logs voicestudio 2>/dev/null | tail -80 || true
+
+      - uses: actions/upload-artifact@v4
+        with: { name: voice, path: out/ }
+
+      - name: Save the finished voice in the repo
+        run: |
+          git config user.name "voice-runner"; git config user.email "voice-runner@users.noreply.github.com"
+          git add out scripts/pasted.txt 2>/dev/null || git add out
+          git diff --cached --quiet || { git commit -m "Voice: $(date -u +%F\ %H:%M)"; git push; }

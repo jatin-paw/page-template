@@ -1,0 +1,55 @@
+# ComfyUI on a free GitHub runner (CPU only): one picture per prompt line, optionally saved into refs/ so the video step can use them.
+# Also the speed test: it prints seconds per step, which tells us whether AI video could ever fit.
+name: Make pictures (ComfyUI)
+on:
+  workflow_dispatch:
+    inputs:
+      prompts: { description: 'One picture per line (describe each scene)', required: true, default: 'a red vintage car on a coastal road at sunset, cinematic' }
+      size: { description: 'Picture size in pixels (square; 256 is fast, 512 is better)', default: '384' }
+      steps: { description: 'Sampler steps (more = better, slower)', default: '15' }
+      save_to_refs: { description: 'Save the pictures into refs/ (so the voice workflow builds a video from them)', type: boolean, default: true }
+permissions:
+  contents: write
+jobs:
+  pictures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install ComfyUI (CPU build of PyTorch)
+        run: |
+          git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -r ComfyUI/requirements.txt
+      - name: Remember the model between runs
+        uses: actions/cache@v4
+        with: { path: ComfyUI/models/checkpoints, key: sd15-fp16-v1 }
+      - name: Get a small model (about 2 GB, once)
+        run: |
+          f=ComfyUI/models/checkpoints/v1-5-pruned-emaonly-fp16.safetensors
+          [ -s "$f" ] || curl -fL --retry 3 -o "$f" https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/resolve/main/v1-5-pruned-emaonly-fp16.safetensors
+          ls -la "$f"
+      - name: Start ComfyUI
+        run: |
+          cd ComfyUI && nohup python main.py --cpu --listen 127.0.0.1 > ../comfy.log 2>&1 &
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8188/system_stats >/dev/null && break; sleep 3; done
+          curl -fs http://127.0.0.1:8188/system_stats | head -c 300
+      - name: Make the pictures and time them
+        env:
+          PROMPTS: ${{ github.event.inputs.prompts }}
+        run: |
+          printf '%s\n' "$PROMPTS" > prompts.txt
+          python3 tools/comfy.py "${{ github.event.inputs.size }}" "${{ github.event.inputs.steps }}" prompts.txt
+      - name: Log if it failed
+        if: failure()
+        run: tail -60 comfy.log
+      - uses: actions/upload-artifact@v4
+        with: { name: pictures, path: ComfyUI/output/ }
+      - name: Save into refs/
+        if: github.event.inputs.save_to_refs == 'true'
+        run: |
+          cp ComfyUI/output/*.png refs/
+          git config user.name "comfy-runner"; git config user.email "comfy-runner@users.noreply.github.com"
+          git add refs && git commit -q -m "Pictures from ComfyUI" && git push
