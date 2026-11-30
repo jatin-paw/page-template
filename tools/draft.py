@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the first draft of a script with a free open-source model (Qwen3-4B, Apache-2.0) running right here on the runner: nothing is sent to any AI company.
+"""Write the first draft of a script with a free open-source model (Qwen3-8B, Apache-2.0) running right here on the runner: nothing is sent to any AI company.
 PAW gives the run a prompt (the topic, the team's notes, the closest old scripts); the draft goes back to PAW for the team to read and approve.
 
   python tools/draft.py --job <id> --token <token> --paw <url>        (started by the workflow "Draft a script")
@@ -7,7 +7,7 @@ PAW gives the run a prompt (the topic, the team's notes, the closest old scripts
 """
 import argparse, json, os, sys, urllib.request, urllib.error
 
-REPO, FILE = os.environ.get('DRAFT_MODEL_REPO', 'Qwen/Qwen3-4B-GGUF'), os.environ.get('DRAFT_MODEL_FILE', 'Qwen3-4B-Q4_K_M.gguf')
+REPO, FILE = os.environ.get('DRAFT_MODEL_REPO', 'Qwen/Qwen3-8B-GGUF'), os.environ.get('DRAFT_MODEL_FILE', 'Qwen3-8B-Q4_K_M.gguf')
 
 
 def post(paw, path, body, timeout=120):

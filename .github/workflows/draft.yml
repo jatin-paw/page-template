@@ -1,4 +1,4 @@
-# Draft a script for a PAW Content Labs job with a free open-source model (Qwen3-4B) on this runner. Started from the PAW dashboard with only the job id and a one-time token.
+# Draft a script for a PAW Content Labs job with a free open-source model (Qwen3-8B) on this runner. Started from the PAW dashboard with only the job id and a one-time token.
 name: Draft a script
 run-name: Draft for job ${{ github.event.inputs.job_id }}
 on:
@@ -25,7 +25,7 @@ jobs:
           pip install -q llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
       - name: Remember the model between runs
         uses: actions/cache@v4
-        with: { path: ~/.cache/huggingface, key: draft-model-qwen3-4b-v1 }
+        with: { path: ~/.cache/huggingface, key: draft-model-qwen3-8b-v1 }
       - name: Write the draft
         env:
           JOB_ID: ${{ github.event.inputs.job_id }}
