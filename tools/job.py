@@ -91,6 +91,21 @@ def download(url, dest):
     if r.returncode: raise RuntimeError('The link did not give a readable audio or video file. Is it shared as "anyone with the link"?')
 
 
+def from_folder(url):
+    """The pictures of a Google Drive folder shared as "anyone with the link", in file-name order, shrunk to 1080 px and numbered into refs/."""
+    raw = f'{W}/folder'; shutil.rmtree(raw, ignore_errors=True)
+    r = subprocess.run(['gdown', '--folder', url, '-O', raw, '--remaining-ok', '--quiet'], capture_output=True, text=True, timeout=900)
+    files = sorted(f for ext in ('jpg', 'jpeg', 'png', 'webp') for f in glob.glob(f'{raw}/**/*.{ext}', recursive=True) + glob.glob(f'{raw}/**/*.{ext.upper()}', recursive=True))
+    if not files:
+        raise RuntimeError('Could not read any pictures from the Drive folder. Share it as "anyone with the link" and check it holds JPG, PNG or WebP files.')
+    n = 0
+    for f in sorted(set(files), key=lambda x: os.path.basename(x).lower())[:30]:
+        n += 1
+        sh(['ffmpeg', '-v', 'error', '-y', '-i', f, '-vf', 'scale=1080:1080:force_original_aspect_ratio=decrease', '-frames:v', '1', f'{W}/refs/{n:02d}.jpg'])
+    shutil.rmtree(raw, ignore_errors=True)
+    return n
+
+
 def data_url_to_file(u, dest):
     m = re.match(r'data:image/(jpeg|png|webp);base64,(.+)$', u or '')
     if not m: return False
@@ -112,6 +127,9 @@ def main():
         for i, u in enumerate(job.get('ref_images') or []):
             if data_url_to_file(u, f'{W}/refs/{i + 1:02d}.jpg'): n += 1
         logo = f'{W}/logo.png' if data_url_to_file(page.get('logo') or '', f'{W}/logo.png') else None
+        if n == 0 and job.get('images_folder_url'):
+            n = from_folder(job['images_folder_url'])
+            print(f'Pictures from the Drive folder: {n}.')
         if n == 0 and job.get('ref_video_url'):
             download(job['ref_video_url'], f'{W}/refvideo.mp4')
             sh(['ffmpeg', '-v', 'error', '-y', '-i', f'{W}/refvideo.mp4', '-vf', 'fps=1/6,scale=1080:-2', '-frames:v', '8', f'{W}/refs/%02d.jpg']); n = len(glob.glob(f'{W}/refs/*.jpg'))
