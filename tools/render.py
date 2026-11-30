@@ -154,7 +154,7 @@ def main():
     ap.add_argument('--out', required=True); ap.add_argument('--size', default='1080x1920'); ap.add_argument('--brand', default='')
     ap.add_argument('--accent', default=''); ap.add_argument('--panel', default=''); ap.add_argument('--text', default=''); ap.add_argument('--logo', default='')
     ap.add_argument('--highlight', default=''); ap.add_argument('--card', default=''); ap.add_argument('--card-text', default=''); ap.add_argument('--cap-size', default='medium')
-    ap.add_argument('--badge', default=''); ap.add_argument('--cards', default='', help='JSON file: {"intro": "...", "outro": "..."} (the text of the cards)')
+    ap.add_argument('--captions', default='bar', help='bar (default) or off'); ap.add_argument('--badge', default=''); ap.add_argument('--cards', default='', help='JSON file: {"intro": "...", "outro": "..."} (the text of the cards)')
     a = ap.parse_args()
     w, h = (int(x) for x in a.size.split('x'))
     m = json.load(open(a.manifest))
@@ -176,7 +176,7 @@ def main():
         for gi, g in enumerate(groups):
             if g['kind'] == 'story':
                 img = imgs[si * len(imgs) // max(1, n_story)]; si += 1
-                clips.append(clip(img, g['text'], g['sec'], w, h, gi % 2 == 0, tmp, gi, a.brand if not a.logo else '', st))
+                clips.append(clip(img, '' if a.captions == 'off' else g['text'], g['sec'], w, h, gi % 2 == 0, tmp, gi, a.brand if not a.logo else '', st))
             else:
                 cp = os.path.join(tmp, f'card{gi}.png'); card_png(cards[g['kind']], w, h, cp, st)
                 clips.append(clip(cp, '', g['sec'], w, h, gi % 2 == 1, tmp, gi, '', {**st, 'nologo': True}))

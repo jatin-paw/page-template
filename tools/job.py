@@ -10,7 +10,8 @@ import argparse, base64, glob, json, os, re, shutil, subprocess, sys, urllib.req
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from speak import sentences     # the same sentence splitting the voice uses, so card boundaries line up
+from speak import sentences
+import subs     # the same sentence splitting the voice uses, so card boundaries line up
 W = os.environ.get('JOB_DIR', 'job')
 VOICES = {'gu': 'gu-IN-DhwaniNeural', 'hi': 'hi-IN-SwaraNeural', 'en': 'en-IN-NeerjaNeural'}
 
@@ -119,7 +120,7 @@ def main():
     try:
         c = post(a.paw, '/api/labs/runner/claim', {'job_id': a.job, 'token': a.token})
         job, page, env = c['job'], c['page'], c['environment']
-        pal = env.get('palette', {}); fmt = env.get('format') or {}; lang = language_of(job)
+        pal = env.get('palette', {}); fmt = env.get('format') or {}; lang = language_of(job); opts = job.get('options') or {}
         print(f"Job claimed: kind={job['kind']}, language={lang}, images={len(job.get('ref_images') or [])}")
 
         # pictures: the team's own images, in order (and a logo)
@@ -161,6 +162,7 @@ def main():
                '--accent', pal.get('accent', ''), '--panel', pal.get('panel', ''), '--text', pal.get('text', ''), '--highlight', pal.get('highlight', ''),
                '--card', pal.get('card', ''), '--card-text', pal.get('cardText', ''), '--cap-size', (fmt.get('caption') or {}).get('size', 'medium')]
         if os.path.exists(f'{W}/cards.json'): cmd += ['--cards', f'{W}/cards.json']
+        if opts.get('subtitles') == 'off': cmd += ['--captions', 'off']
         if (fmt.get('badge') or {}).get('on'):
             badge = fill(fmt['badge'].get('text', ''), {'episode': job.get('episode')})
             if badge.strip() and '{' not in badge and job.get('episode'): cmd += ['--badge', badge]
@@ -169,11 +171,18 @@ def main():
         sh(cmd)
         size = os.path.getsize(f'{W}/out/video.mp4'); print(f'Video made ({size / 1e6:.1f} MB). Uploading to Drive.')
 
-        up = post(a.paw, '/api/labs/runner/upload', {'job_id': a.job, 'token': a.token, 'size': size})
-        req = urllib.request.Request(up['uploadUrl'], data=open(f'{W}/out/video.mp4', 'rb').read(), headers={'Content-Type': 'video/mp4'}, method='PUT')
-        with urllib.request.urlopen(req, timeout=600) as r: fid = json.load(r).get('id')
-        if not fid: raise RuntimeError('Google Drive did not return the file.')
-        post(a.paw, '/api/labs/runner/finish', {'job_id': a.job, 'token': a.token, 'ok': True, 'file_id': fid})
+        outputs = [(f'{W}/out/video.mp4', 'video.mp4', 'video/mp4')]
+        if opts.get('srt'):                                   # the subtitles also as a file (.srt), timed like the video
+            open(f'{W}/out/video.srt', 'w', encoding='utf-8').write(subs.srt(subs.lines_from_manifest(json.load(open(f'{W}/out/job.json', encoding='utf-8')))))
+            outputs.append((f'{W}/out/video.srt', 'subtitles.srt', 'application/x-subrip'))
+        sent = []
+        for path, name, mime in outputs:
+            up = post(a.paw, '/api/labs/runner/upload', {'job_id': a.job, 'token': a.token, 'size': os.path.getsize(path), 'name': name, 'mime': mime})
+            req = urllib.request.Request(up['uploadUrl'], data=open(path, 'rb').read(), headers={'Content-Type': mime}, method='PUT')
+            with urllib.request.urlopen(req, timeout=600) as r: fid = json.load(r).get('id')
+            if not fid: raise RuntimeError('Google Drive did not return the file.')
+            sent.append({'id': fid, 'name': name})
+        post(a.paw, '/api/labs/runner/finish', {'job_id': a.job, 'token': a.token, 'ok': True, 'files': sent})
         print('Done: saved to Drive.')
     except Exception as e:
         msg = str(e)[:280]

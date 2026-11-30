@@ -1,0 +1,36 @@
+# Cut short 9:16 clips (subtitles burned in) from a long video or trailer for a PAW Content Labs job. Started from the PAW dashboard with only the job id and a one-time token:
+# the video link and options are fetched from PAW, the clips go to Google Drive through PAW, and nothing is saved in this repository.
+name: Cut clips from a PAW job
+run-name: Clip job ${{ github.event.inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: { description: 'PAW job id', required: true }
+      token: { description: 'One-time token from PAW', required: true }
+      paw_url: { description: 'PAW address', required: true }
+permissions:
+  contents: read
+concurrency: clip-job
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install
+        run: |
+          echo "::add-mask::${{ github.event.inputs.token }}"
+          pip install -q faster-whisper huggingface_hub
+          pip install -q llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core
+      - name: Remember the models between runs
+        uses: actions/cache@v4
+        with: { path: ~/.cache/huggingface, key: clip-models-v1 }
+      - name: Cut the clips
+        env:
+          JOB_ID: ${{ github.event.inputs.job_id }}
+          JOB_TOKEN: ${{ github.event.inputs.token }}
+          PAW_URL: ${{ github.event.inputs.paw_url }}
+        run: python3 tools/clip.py --job "$JOB_ID" --token "$JOB_TOKEN" --paw "$PAW_URL"
