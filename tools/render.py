@@ -29,14 +29,19 @@ def run(cmd):
 
 def clip(image, text, seconds, w, h, zoom_in, tmp, i, brand):
     frames = max(1, round(seconds * FPS))
-    cap = os.path.join(tmp, f'cap{i}.txt'); open(cap, 'w').write('\n'.join(textwrap.wrap(text, 26 if w < h else 46)))
+    lines = textwrap.wrap(text, 26 if w < h else 46)
+    caps = []
+    for k, line in enumerate(lines):                    # one drawtext per line: a newline inside shaped Indic text can print as an empty box
+        f = os.path.join(tmp, f'cap{i}_{k}.txt'); open(f, 'w', encoding='utf-8').write(line); caps.append(f)
+    fs = h * 0.034; lh = fs * 1.4; top = h - h * 0.30 + (h * 0.30 - len(lines) * lh) / 2
     z = f"min(1.0+0.12*on/{frames},1.12)" if zoom_in else f"max(1.12-0.12*on/{frames},1.0)"
     big = f'{w * 2}:{h * 2}'
     vf = (f"scale={big}:force_original_aspect_ratio=increase,crop={big},"
           f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS},"
           f"drawbox=x=0:y=ih-ih*0.30:w=iw:h=ih*0.30:color=black@0.55:t=fill,"
-          f"drawbox=x=iw*0.06:y=ih-ih*0.30:w=iw*0.012:h=ih*0.30:color=0xC81E3C:t=fill,"
-          f"drawtext=fontfile={font_for(text)}:text_shaping=1:textfile={cap}:fontcolor=white:fontsize=h*0.034:line_spacing=10:x=w*0.10:y=h-h*0.30+(h*0.30-text_h)/2")
+          f"drawbox=x=iw*0.06:y=ih-ih*0.30:w=iw*0.012:h=ih*0.30:color=0xC81E3C:t=fill")
+    for k, f in enumerate(caps):
+        vf += (f",drawtext=fontfile={font_for(text)}:text_shaping=1:textfile={f}:fontcolor=white:fontsize={fs:.1f}:x=w*0.10:y={top + k * lh:.1f}")
     if brand:
         vf += f",drawtext=fontfile={FONT}:text='{brand}':fontcolor=0xFFFFFF@0.85:fontsize=h*0.022:x=w*0.06:y=h*0.04"
     out = os.path.join(tmp, f'c{i}.mp4')
