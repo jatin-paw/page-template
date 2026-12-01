@@ -10,7 +10,7 @@
                          -> every clip (and optionally its .srt) goes to Google Drive through PAW.
                    Without approved cuts (an older PAW, or --local) it does both steps in one go.
 
-A job can ask for TRAILERS instead of clips (--output trailers): the "director" step then builds several versions (a mystery teaser, the full story, an emotional cut, a fast hype cut, a question hook),
+A job can ask for TRAILERS instead of clips (--output trailers), or for BOTH (--output both: one run understands the video once and proposes clips and trailer versions together): the "director" step then builds several versions (a mystery teaser, the full story, an emotional cut, a fast hype cut, a question hook),
 each an ordered list of moments joined into one 9:16 video with a title on the first seconds, subtitles and, if chosen, one of our own music beds. Qwen directs by numbers (it cannot invent a time);
 a plain rule directs any version it cannot.
 
@@ -325,7 +325,7 @@ def main():
     ap.add_argument('--no-llm', action='store_true'); ap.add_argument('--count', type=int, default=5); ap.add_argument('--min', type=int, default=20); ap.add_argument('--max', type=int, default=45)
     ap.add_argument('--style', default='classic'); ap.add_argument('--srt', action='store_true'); ap.add_argument('--lang', default='auto'); ap.add_argument('--whisper', default=os.environ.get('WHISPER_MODEL', 'large-v3'))
     ap.add_argument('--fontsdir', default=os.environ.get('FONTS_DIR', ''))
-    ap.add_argument('--output', default='clips', choices=['clips', 'trailers']); ap.add_argument('--versions', type=int, default=5); ap.add_argument('--music', default='off'); ap.add_argument('--level', default='medium'); ap.add_argument('--trailers-json', help='local: render these versions [{id,name,title,hook,steps:[{start,end}]}] instead of directing')
+    ap.add_argument('--output', default='clips', choices=['clips', 'trailers', 'both']); ap.add_argument('--versions', type=int, default=5); ap.add_argument('--music', default='off'); ap.add_argument('--level', default='medium'); ap.add_argument('--trailers-json', help='local: render these versions [{id,name,title,hook,steps:[{start,end}]}] instead of directing')
     a = ap.parse_args()
     shutil.rmtree(W, ignore_errors=True); os.makedirs(W)
     files, title, approved, approved_tr = [], 'clip', [], []
@@ -341,54 +341,63 @@ def main():
             cfg = dict(count=o.get('clipCount', 5), mn=o.get('clipMin', 20), mx=o.get('clipMax', 45), style=o.get('subtitles', 'classic'), srt=bool(o.get('srt')), lang=job.get('language') or 'auto', output=o.get('output', 'clips'), versions=o.get('versions', 5), music=o.get('music', 'off'), level=o.get('musicLevel') if o.get('musicLevel') in MUSIC_GAIN else 'medium')
             src = f'{W}/source.mp4'; dur = download(job['ref_video_url'], src)
         P = (lambda m: progress(a.paw, a.job, a.token, m)) if not a.local else (lambda m: print(m, flush=True))
+        kind = cfg['output']; want_clips, want_trailers, both = kind in ('clips', 'both'), kind in ('trailers', 'both'), kind == 'both'
         proposing = a.mode == 'propose' and not a.local
+
+        def understand_clips(lines, lang):
+            return propose(lines, src, dur, cfg, lang, a.no_llm, P)
+
+        def understand_trailers(lines, lang):
+            mom = trailer_moments(lines, shot_changes(src), dur)
+            if len(mom) < 3: raise RuntimeError('The video is too short, or has too little speech, to build trailer versions from.')
+            return mom, director(mom, cfg, lang, a.no_llm, P)
+
         if proposing:
             P(f"Finding the cuts: video downloaded ({dur:.0f}s), reading the speech")
             lines, lang = transcribe(src, cfg['lang'], a.whisper)
             P(f'Speech read: {len(lines)} lines ({lang})')
             if not lines: raise RuntimeError('No speech was found in the video, so there is nothing to build clips around.')
-            if cfg['output'] == 'trailers':
-                mom = trailer_moments(lines, shot_changes(src), dur)
-                if len(mom) < 3: raise RuntimeError('The video is too short, or has too little speech, to build trailer versions from.')
-                versions = director(mom, cfg, lang, a.no_llm, P)
-                post(a.paw, '/api/labs/runner/cuts', {'job_id': a.job, 'token': a.token, 'duration': dur, 'lang': lang, 'moments': [{'start': m['start'], 'end': m['end'], 'text': m['text']} for m in mom], 'versions': versions})
-                print(f'Done: {len(versions)} trailer versions handed in for checking.'); return
-            chosen = propose(lines, src, dur, cfg, lang, a.no_llm, P)
-            post(a.paw, '/api/labs/runner/cuts', {'job_id': a.job, 'token': a.token, 'duration': dur, 'lang': lang,
-                 'cuts': [{'start': round(c['start'], 2), 'end': round(c['end'], 2), 'title': c.get('title', ''), 'hook': c.get('hook', ''), 'why': c.get('why', ''), 'text': c['text']} for c in chosen]})
-            print(f'Done: {len(chosen)} cuts handed in for checking.'); return
-        lines = None
-        if cfg['output'] == 'trailers':
-            windows, vs = {}, approved_tr
-            if not vs:          # no approved versions (an older PAW, or a local try-out): understand, direct and render in one go
-                lines, lang = ([tuple(x) for x in json.load(open(a.lines_json, encoding='utf-8'))], cfg['lang']) if a.lines_json else transcribe(src, cfg['lang'], a.whisper)
-                P(f'Speech read: {len(lines)} lines ({lang})')
-                mom = trailer_moments(lines, shot_changes(src), dur)
-                if len(mom) < 3: raise RuntimeError('The video is too short, or has too little speech, to build trailer versions from.')
-                vs = [{**v, 'id': i + 1} for i, v in enumerate(director(mom, cfg, lang, a.no_llm, P))]
-            else: P(f'Video downloaded: {dur:.0f}s. Rendering the {len(vs)} approved trailer versions')
-            for v in vs:
-                name = f"{int(v.get('id', 1)):02d}_{re.sub(r'[^A-Za-z0-9]+', '_', v.get('name') or v.get('title') or title)[:40].strip('_') or 'trailer'}"
-                out = (os.path.join(a.local, name + '.mp4') if a.local else f'{W}/{name}.mp4')
-                mapped = render_trailer(src, v, cfg, out, a.fontsdir, a.whisper, windows, P, full=lines)
-                files.append((out, name + '.mp4', 'video/mp4'))
-                if cfg['srt']:
-                    sp = out[:-4] + '.srt'; open(sp, 'w', encoding='utf-8').write(subs.srt(mapped)); files.append((sp, name + '.srt', 'application/x-subrip'))
-                P(f"Trailer {v.get('id', '')} made: {v.get('name') or v.get('title') or ''} ({sum(float(st['end']) - float(st['start']) for st in v['steps']):.0f}s)")
-            chosen = []
-        else:
-            P(f"Video downloaded: {dur:.0f}s. " + (f'Cutting the {len(approved)} approved clips' if approved else f"Cutting {cfg['count']} clips of {cfg['mn']}-{cfg['mx']}s"))
-        if cfg['output'] == 'trailers': pass
-        elif approved:       # the team's cuts, exactly: only the speech of those parts is read, for the subtitles
-            chosen = [{'start': float(x['start']), 'end': float(x['end']), 'title': x.get('title') or '', 'hook': x.get('hook') or '', 'text': ''} for x in approved]
-        else:               # no approved cuts (an older PAW, or a local try-out): understand and cut in one go
+            body, problems = {'job_id': a.job, 'token': a.token, 'duration': dur, 'lang': lang}, []
+            if want_clips:
+                try:
+                    chosen = understand_clips(lines, lang)
+                    body['cuts'] = [{'start': round(c['start'], 2), 'end': round(c['end'], 2), 'title': c.get('title', ''), 'hook': c.get('hook', ''), 'why': c.get('why', ''), 'text': c['text']} for c in chosen]
+                except RuntimeError as e:
+                    if not both: raise
+                    problems.append(str(e)); P(f'No clips: {str(e)[:120]}')
+            if want_trailers:
+                try:
+                    mom, versions = understand_trailers(lines, lang)
+                    body['moments'] = [{'start': m['start'], 'end': m['end'], 'text': m['text']} for m in mom]; body['versions'] = versions
+                except RuntimeError as e:
+                    if not both: raise
+                    problems.append(str(e)); P(f'No trailers: {str(e)[:120]}')
+            if not body.get('cuts') and not body.get('versions'): raise RuntimeError(problems[0] if problems else 'Nothing could be proposed from this video.')
+            post(a.paw, '/api/labs/runner/cuts', body)
+            print(f"Done: {len(body.get('cuts', []))} cuts and {len(body.get('versions', []))} trailer versions handed in for checking."); return
+
+        lines, windows, vs, chosen = None, {}, [], []
+        if not approved and not approved_tr:          # nothing approved (an older PAW, or a local try-out): understand and render in one go
             if a.lines_json: lines, lang = [tuple(x) for x in json.load(open(a.lines_json, encoding='utf-8'))], cfg['lang']
             else: lines, lang = transcribe(src, cfg['lang'], a.whisper)
             P(f'Speech read: {len(lines)} lines ({lang})')
             if not lines: raise RuntimeError('No speech was found in the video, so there is nothing to build clips around.')
-            chosen = propose(lines, src, dur, cfg, lang, a.no_llm, P)
+            if want_clips: chosen = understand_clips(lines, lang)
+            if want_trailers: vs = [{**v, 'id': i + 1} for i, v in enumerate(understand_trailers(lines, lang)[1])]
+        else:                                          # the team's choices, exactly
+            chosen = [{'start': float(x['start']), 'end': float(x['end']), 'title': x.get('title') or '', 'hook': x.get('hook') or '', 'text': ''} for x in approved]
+            vs = approved_tr
+            P(f'Video downloaded: {dur:.0f}s. Rendering ' + ' and '.join(x for x in [f'the {len(chosen)} approved clips' if chosen else '', f'the {len(vs)} approved trailer versions' if vs else ''] if x))
+        for v in vs:
+            name = f"{'trailer_' if both else ''}{int(v.get('id', 1)):02d}_{re.sub(r'[^A-Za-z0-9]+', '_', v.get('name') or v.get('title') or title)[:40].strip('_') or 'trailer'}"
+            out = (os.path.join(a.local, name + '.mp4') if a.local else f'{W}/{name}.mp4')
+            mapped = render_trailer(src, v, cfg, out, a.fontsdir, a.whisper, windows, P, full=lines)
+            files.append((out, name + '.mp4', 'video/mp4'))
+            if cfg['srt']:
+                sp = out[:-4] + '.srt'; open(sp, 'w', encoding='utf-8').write(subs.srt(mapped)); files.append((sp, name + '.srt', 'application/x-subrip'))
+            P(f"Trailer {v.get('id', '')} made: {v.get('name') or v.get('title') or ''} ({sum(float(st['end']) - float(st['start']) for st in v['steps']):.0f}s)")
         for n, c in enumerate(chosen, 1):
-            name = f"{n:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['title'] or title)[:40].strip('_') or 'clip'}"
+            name = f"{'clip_' if both else ''}{n:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', c['title'] or title)[:40].strip('_') or 'clip'}"
             out = (os.path.join(a.local, name + '.mp4') if a.local else f'{W}/{name}.mp4')
             if lines is not None: cl = lines
             elif a.lines_json: cl = [tuple(x) for x in json.load(open(a.lines_json, encoding='utf-8'))]
