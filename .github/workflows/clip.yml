@@ -1,4 +1,5 @@
-# Cut short 9:16 clips (subtitles burned in) from a long video or trailer for a PAW Content Labs job. Started from the PAW dashboard with only the job id and a one-time token:
+# Cut short 9:16 clips (subtitles burned in) from a long video or trailer for a PAW Content Labs job, in two steps: mode propose finds the cuts (for the team to check), mode render cuts the approved ones.
+# Started from the PAW dashboard with only the job id and a one-time token:
 # the video link and options are fetched from PAW, the clips go to Google Drive through PAW, and nothing is saved in this repository.
 name: Cut clips from a PAW job
 run-name: Clip job ${{ github.event.inputs.job_id }}
@@ -8,6 +9,7 @@ on:
       job_id: { description: 'PAW job id', required: true }
       token: { description: 'One-time token from PAW', required: true }
       paw_url: { description: 'PAW address', required: true }
+      mode: { description: 'propose = find the cuts for checking; render = cut the approved ones', required: false, default: 'render' }
 permissions:
   contents: read
 concurrency: clip-job
@@ -33,4 +35,5 @@ jobs:
           JOB_ID: ${{ github.event.inputs.job_id }}
           JOB_TOKEN: ${{ github.event.inputs.token }}
           PAW_URL: ${{ github.event.inputs.paw_url }}
-        run: python3 tools/clip.py --job "$JOB_ID" --token "$JOB_TOKEN" --paw "$PAW_URL"
+          MODE: ${{ github.event.inputs.mode }}
+        run: python3 tools/clip.py --job "$JOB_ID" --token "$JOB_TOKEN" --paw "$PAW_URL" --mode "${MODE:-render}"
