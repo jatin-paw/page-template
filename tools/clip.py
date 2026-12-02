@@ -354,7 +354,7 @@ def main():
     ap.add_argument('--output', default='clips', choices=['clips', 'trailers', 'both']); ap.add_argument('--versions', type=int, default=5); ap.add_argument('--music', default='off'); ap.add_argument('--level', default='medium'); ap.add_argument('--trailers-json', help='local: render these versions [{id,name,title,hook,steps:[{start,end}]}] instead of directing')
     a = ap.parse_args()
     shutil.rmtree(W, ignore_errors=True); os.makedirs(W)
-    files, title, approved, approved_tr = [], 'clip', [], []
+    files, title, approved, approved_tr, approved_lines = [], 'clip', [], [], None
     try:
         if a.local:
             src, cfg = a.source, dict(count=a.count, mn=a.min, mx=a.max, style=a.style, srt=a.srt, lang=a.lang, output=a.output, versions=a.versions, music=a.music, level=a.level); os.makedirs(a.local, exist_ok=True)
@@ -364,6 +364,8 @@ def main():
         else:
             c = post(a.paw, '/api/labs/runner/claim', {'job_id': a.job, 'token': a.token}); job = c['job']; o = job.get('options') or {}
             title = job.get('title') or 'clip'; approved = c.get('cuts') or []; approved_tr = c.get('trailers') or []
+            if o.get('whisper') in ('large-v3', 'medium'): a.whisper = o['whisper']          # the speech model the team chose for this job
+            if isinstance(c.get('lines'), list): approved_lines = [(float(x[0]), float(x[1]), str(x[2])) for x in c['lines'] if len(x) >= 3]          # the subtitle words as the team corrected them
             cfg = dict(count=o.get('clipCount', 5), mn=o.get('clipMin', 20), mx=o.get('clipMax', 45), style=o.get('subtitles', 'classic'), srt=bool(o.get('srt')), lang=job.get('language') or 'auto', output=o.get('output', 'clips'), versions=o.get('versions', 5), music=o.get('music', 'off'), level=o.get('musicLevel') if o.get('musicLevel') in MUSIC_GAIN else 'medium')
             src = f'{W}/source.mp4'; dur = download(job['ref_video_url'], src)
         P = (lambda m: progress(a.paw, a.job, a.token, m)) if not a.local else (lambda m: print(m, flush=True))
@@ -383,7 +385,7 @@ def main():
             lines, lang = transcribe(src, cfg['lang'], a.whisper)
             P(f'Speech read: {len(lines)} lines ({lang})')
             if not lines: raise RuntimeError('No speech was found in the video, so there is nothing to build clips around.')
-            body, problems = {'job_id': a.job, 'token': a.token, 'duration': dur, 'lang': lang}, []
+            body, problems = {'job_id': a.job, 'token': a.token, 'duration': dur, 'lang': lang, 'lines': [[round(s, 2), round(e, 2), t] for s, e, t in lines]}, []
             if want_clips:
                 try:
                     chosen = understand_clips(lines, lang)
@@ -411,6 +413,7 @@ def main():
             if want_clips: chosen = understand_clips(lines, lang)
             if want_trailers: vs = [{**v, 'id': i + 1} for i, v in enumerate(understand_trailers(lines, lang)[1])]
         else:                                          # the team's choices, exactly
+            if approved_lines is not None: lines = approved_lines          # corrected subtitle words: used instead of reading each cut again
             chosen = [{'start': float(x['start']), 'end': float(x['end']), 'title': x.get('title') or '', 'hook': x.get('hook') or '', 'text': ''} for x in approved]
             vs = approved_tr
             P(f'Video downloaded: {dur:.0f}s. Rendering ' + ' and '.join(x for x in [f'the {len(chosen)} approved clips' if chosen else '', f'the {len(vs)} approved trailer versions' if vs else ''] if x))
