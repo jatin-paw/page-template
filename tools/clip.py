@@ -83,6 +83,7 @@ def ask_model(cands, count, lang):
     """Qwen picks by number. Raises if the model is not available (the caller then falls back)."""
     from huggingface_hub import hf_hub_download
     from llama_cpp import Llama
+    free_whisper()
     llm = Llama(model_path=hf_hub_download(REPO, FILE), n_ctx=6144, n_threads=os.cpu_count() or 4, verbose=False)
     listing = '\n'.join(f"[{c['id']}] ({c['end'] - c['start']:.0f}s) {c['text'][:380]}" for c in cands)
     system = ('You are a short-form video editor. From numbered candidate clips of a long video, pick the best ones to post as Instagram Reels: '
@@ -122,15 +123,39 @@ def download(url, dest):
 _WHISPER = {}
 
 
+def free_whisper():
+    """Let go of the speech model before the language model loads: both together needed ~13 GB on a 16 GB runner."""
+    import gc
+    _WHISPER.clear(); gc.collect()
+
+
+def speech_pieces(audio, sr=16000, target=25.0, reach=7.0):
+    """(start, end) seconds of pieces about `target` long, each ending at the quietest 0.2 s of its last `reach` seconds."""
+    import numpy as np
+    total = len(audio) / sr
+    if total <= target + reach: return [(0.0, total)]
+    out = []; a = 0.0
+    while total - a > target + reach:
+        lo, hi = int((a + target - reach) * sr), int((a + target) * sr); w = int(0.2 * sr)
+        seg = np.abs(audio[lo:hi + w]); step = w // 4
+        best = min(range(0, max(1, len(seg) - w), step), key=lambda i: float(seg[i:i + w].mean()))
+        b = (lo + best + w // 2) / sr; out.append((a, b)); a = b
+    out.append((a, total)); return out
+
+
 def read_speech(wav, lang, model, offset=0.0):
     """Speech lines (start, end, text) of a 16 kHz wav, shifted by `offset` seconds so times are those of the whole video."""
     sys.path.insert(0, HERE)
     from transcribe import load_audio, split_words
     from faster_whisper import WhisperModel
     if model not in _WHISPER: _WHISPER[model] = WhisperModel(model, device='cpu', compute_type='int8')
-    segs, info = _WHISPER[model].transcribe(load_audio(wav), language=None if lang == 'auto' else lang, vad_filter=True, beam_size=5, condition_on_previous_text=False, word_timestamps=True)
-    words = [(w.start + offset, w.end + offset, w.word) for s in segs for w in (s.words or [])]
-    return [(s, e, t.replace('�', '')) for s, e, t in split_words(words, max_chars=90)], info.language
+    audio = load_audio(wav); words = []; info = None
+    # Whisper skips whole sentences on long audio (seen on real Gujarati), so it reads short pieces, each cut at a quiet moment.
+    for a, b in speech_pieces(audio):
+        segs, info = _WHISPER[model].transcribe(audio[int(a * 16000):int(b * 16000)], language=None if lang == 'auto' else lang, vad_filter=True, beam_size=5, condition_on_previous_text=False, word_timestamps=True)
+        words += [(w.start + a + offset, w.end + a + offset, w.word) for s in segs for w in (s.words or [])]
+    lang_out = info.language if info else (lang if lang != 'auto' else 'en')
+    return [(s, e, t.replace('�', '')) for s, e, t in split_words(words, max_chars=90)], lang_out
 
 
 def transcribe(src, lang, model):
@@ -232,6 +257,7 @@ def ask_director(moments, count, lang):
     """Qwen directs the versions by number. Raises if the model is unavailable (the caller then falls back to the rules)."""
     from huggingface_hub import hf_hub_download
     from llama_cpp import Llama
+    free_whisper()
     llm = Llama(model_path=hf_hub_download(REPO, FILE), n_ctx=8192, n_threads=os.cpu_count() or 4, verbose=False)
     use = sorted(sorted(moments, key=lambda m: -m['score'])[:40], key=lambda m: m['start'])
     listing = '\n'.join(f"[{m['id']}] ({seconds(m):.0f}s) {m['text'][:170]}" for m in use)
